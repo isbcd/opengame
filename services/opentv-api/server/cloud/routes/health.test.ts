@@ -159,3 +159,42 @@ test('model catalog failures log only safe metadata and preserve the warning res
     ['media_catalog_failed', { name: 'Denied', status: 503, code: 'MEDIA_UNAVAILABLE', message }],
   ]);
 });
+
+test('public guest catalog endpoints serve read-only features and official templates without auth while keeping private routes protected', async t => {
+  const db = { query: async () => ({ rows: [], rowCount: 0 }) } as unknown as Pool;
+  const upstream: typeof fetch = async input => {
+    if (String(input).includes('/api/internal/session/resolve')) {
+      return Response.json({ authenticated: false }, { status: 401 });
+    }
+    return Response.json({ templates: [] });
+  };
+  const store = storage(env);
+  t.after(() => store.client.destroy());
+  const app = cloudApp(db, amr(env, upstream), store, env, undefined, undefined, undefined, upstream);
+
+  const pubFeatures = await app.request('/api/opentv/public/features', { headers });
+  assert.equal(pubFeatures.status, 200);
+  assert.equal((await pubFeatures.json() as { SingleMainShell?: boolean }).SingleMainShell, true);
+
+  const interactiveRes = await app.request('/api/opentv/interactive/templates?locale=zh-CN', { headers });
+  assert.equal(interactiveRes.status, 200);
+  const interactiveBody = await interactiveRes.json() as { templates: unknown[] };
+  assert.ok(interactiveBody.templates.length > 0);
+
+  const pubTemplates = await app.request('/api/opentv/public/templates?locale=zh-CN&view=summary', { headers });
+  assert.equal(pubTemplates.status, 200);
+  const pubBody = await pubTemplates.json() as { templates: Array<{ id: string }> };
+  assert.ok(pubBody.templates.some(tpl => tpl.id === 'tpl-short-drama-9x16'));
+
+  const pubPreview = await app.request('/api/opentv/public/templates/tpl-short-drama-9x16/preview?locale=zh-CN', { headers });
+  assert.equal(pubPreview.status, 200);
+  const previewBody = await pubPreview.json() as { readOnly?: boolean; template?: { id: string } };
+  assert.equal(previewBody.readOnly, true);
+  assert.equal(previewBody.template?.id, 'tpl-short-drama-9x16');
+
+  // Private routes must remain auth-gated.
+  for (const path of ['/api/opentv/features', '/api/opentv/projects/templates', '/api/opentv/projects']) {
+    const res = await app.request(path, { headers: { ...headers, cookie: 'om_session=guest' } });
+    assert.ok(res.status === 401 || res.status === 403, `${path} must reject unauthenticated callers (got ${res.status})`);
+  }
+});

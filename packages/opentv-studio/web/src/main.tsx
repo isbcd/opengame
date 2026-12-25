@@ -1,6 +1,6 @@
 import { toPublic } from '../../../../shared/public-base.ts';
 import { tvPublicHref } from '../../../../shared/tv-route.ts';
-import { cloudScope, isCloud, standaloneWorkspace, switchWorkspace } from './api/cloud';
+import { cloudScope, isCloud, isCloudGuest, setCloudGuest, standaloneWorkspace, switchWorkspace } from './api/cloud';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'open-design-ui/fonts.css';
@@ -38,9 +38,13 @@ if (window.self === window.top && destination !== currentPath) {
 function startApp() {
   installVitePreloadErrorHandler();
   const initialUrl = new URL(window.location.href);
-  const initialWorkspace = standaloneWorkspace(initialUrl, tabStorage());
+  const initialGuest = initialUrl.searchParams.get('guest') === '1';
+  const initialWorkspace = initialGuest ? '' : standaloneWorkspace(initialUrl, tabStorage());
   const studioEmbed = isStudioEmbed();
   switchWorkspace(initialWorkspace);
+  if (studioEmbed && initialGuest) {
+    setCloudGuest(true);
+  }
   const cloudReporter = isCloud()
     ? initCloudBrowserObservability({
         embedded: studioEmbed,
@@ -65,6 +69,7 @@ function startApp() {
         type?: unknown;
         theme?: unknown;
         locale?: unknown;
+        guest?: unknown;
         workspaceId?: unknown;
         effectiveWriteAccess?: unknown;
         agentModels?: unknown;
@@ -92,6 +97,16 @@ function startApp() {
       const nextLocale = typeof data.locale === 'string' ? matchLanguage(data.locale) : undefined;
       if (nextLocale) {
         useAppStore.getState().setLocale(nextLocale);
+      }
+      if (typeof data.guest === 'boolean') {
+        const wasGuest = isCloudGuest();
+        setCloudGuest(data.guest);
+        if (wasGuest && !data.guest && typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)) {
+          tabStorage().setItem('opentv.cloud.workspace', data.workspaceId);
+          setCloudObservabilityContext({ workspaceId: data.workspaceId });
+          switchWorkspace(data.workspaceId);
+          void useAppStore.getState().bootstrap().catch(() => {});
+        }
       }
       if (typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)) {
         tabStorage().setItem('opentv.cloud.workspace', data.workspaceId);

@@ -7,7 +7,7 @@ import { cloudStitchBody, type StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { normalizeCloudStitchJob, pollCloudStitch, previewQuote, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
-import { cloudEnabled, cloudScope, cloudSignal, isCloud, subscribeWorkspace } from './cloud';
+import { cloudEnabled, cloudScope, cloudSignal, isCloud, isCloudGuest, subscribeWorkspace } from './cloud';
 
 const CLOUD_STITCH_META_LIMIT = 64;
 const cloudStitchMetaCache = new Map<string, { exportOptions?: StitchOptions; downloadName?: string }>();
@@ -256,12 +256,13 @@ export const api = {
   quoteBatch: quoteBatch.bind(null, request),
   cloudFeatures: (opts?: { fresh?: boolean }): Promise<CloudFeaturesPayload> => {
     const scope = cloudScope();
-    if (!scope) return request<CloudFeaturesPayload>('/features');
+    const path = isCloudGuest() ? '/public/features' : '/features';
+    if (!scope) return request<CloudFeaturesPayload>(path);
     if (!opts?.fresh && cachedCloudFeatures && cachedCloudFeatures.generation === scope.generation) {
       return cachedCloudFeatures.promise;
     }
     const generation = scope.generation;
-    const promise = request<CloudFeaturesPayload>('/features').catch((err) => {
+    const promise = request<CloudFeaturesPayload>(path).catch((err) => {
       if (cachedCloudFeatures?.generation === generation && cachedCloudFeatures.promise === promise) {
         cachedCloudFeatures = undefined;
       }
@@ -1011,8 +1012,9 @@ export const api = {
     if (opts?.refresh) params.set('refresh', '1');
     if (isCloud() && !opts?.full) params.set('view', 'summary');
     const qs = params.toString();
+    const prefix = isCloudGuest() ? '/public' : (isCloud() ? '/projects' : '');
     const data = await request<unknown>(
-      (isCloud() ? '/projects' : '') + (qs ? `/templates?${qs}` : '/templates'),
+      prefix + (qs ? `/templates?${qs}` : '/templates'),
       opts?.refresh ? { cache: 'no-store' } : undefined,
     );
     const templates = unwrap<WorkflowTemplate[]>(data, 'templates');
@@ -1038,8 +1040,9 @@ export const api = {
   ): Promise<TemplatePreviewResponse> {
     const query = opts?.locale ? `?locale=${encodeURIComponent(opts.locale)}` : '';
     try {
+      const prefix = isCloudGuest() ? '/public' : '/projects';
       return await request<TemplatePreviewResponse>(
-        `/projects/templates/${encodeURIComponent(templateId)}/preview${query}`,
+        `${prefix}/templates/${encodeURIComponent(templateId)}/preview${query}`,
         { signal: opts?.signal },
       );
     } catch (error) {
