@@ -12,7 +12,7 @@ import { isBrowserTrackingSuppressed } from './tracking';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { hashMessageKey } from '../../../shared/message-key';
 import { apiPath, readPublicBase } from '../../../shared/public-base';
-import { safeSessionStorage } from '../utils/safeStorage';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { expectDraftCarry } from '../utils/draftCarry';
 
 /**
@@ -96,12 +96,24 @@ export function silentSignInFrameUrl(): string {
 function silentSignInTimeoutMs(): number {
   if (!isKnownCloudGuest()) return OD_SILENT_SIGNIN_TIMEOUT_MS;
   try {
-    const session = window.sessionStorage;
-    const local = window.localStorage;
-    if ([HAD_AUTH_SESSION_KEY, 'od-cloud-accepted-account', 'od-auth-flow', 'od_onetap_suppressed_once',
-      OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, targetsKey].some(key => session.getItem(key) !== null)
-      || [PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION, 'om:account-change', LOGOUT_PENDING,
-        'auth.pending-revocation'].some(key => local.getItem(key) !== null)) return OD_SILENT_SIGNIN_TIMEOUT_MS;
+    const session = safeSessionStorage();
+    const local = safeLocalStorage();
+    if (!session || !local) return OD_SILENT_SIGNIN_TIMEOUT_MS;
+    const sessionKeys = [
+      HAD_AUTH_SESSION_KEY, 'od-cloud-accepted-account', 'od-auth-flow', 'od_onetap_suppressed_once',
+      OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY, targetsKey,
+    ];
+    const localKeys = [
+      PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION, 'om:account-change', 'om_onetap_logout_sync',
+      LOGOUT_PENDING, 'auth.pending-revocation',
+    ];
+    if (sessionKeys.some(key => session.getItem(key) !== null) || localKeys.some(key => local.getItem(key) !== null)) {
+      return OD_SILENT_SIGNIN_TIMEOUT_MS;
+    }
+    // The website also leaves a per-account marker across tabs. Only inspect key names.
+    for (let i = 0; i < local.length; i++) {
+      if (local.key(i)?.startsWith('od-first-login-menu:')) return OD_SILENT_SIGNIN_TIMEOUT_MS;
+    }
     return NEW_GUEST_TIMEOUT_MS;
   } catch {
     return OD_SILENT_SIGNIN_TIMEOUT_MS;

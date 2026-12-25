@@ -177,9 +177,7 @@ it('bounds silent sign-in for a fresh guest without prompting while the frame is
   await act(async () => vi.advanceTimersByTimeAsync(1499));
   expect(prompt).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(501));
-  const callsAtTwoSeconds = prompt.mock.calls.length;
-  await act(async () => vi.advanceTimersByTimeAsync(3000));
-  expect(callsAtTwoSeconds).toBe(1);
+  expect(document.querySelector('iframe')).toBeNull();
   expect(prompt).toHaveBeenCalledOnce();
 });
 
@@ -210,13 +208,48 @@ it('checks expiry again after a pending session probe even when timers have not 
   expect(exchange).not.toHaveBeenCalled();
 });
 
-it('keeps the full iframe timeout for a returning guest', async () => {
-  safeLocalStorage()?.setItem('om:account-change', 'prior');
+it.each([
+  ['local', 'om:account-change'], ['local', 'om:swr:v1:private-scope'], ['local', 'od-first-login-menu:prior'],
+  ['session', 'openmotion.auth.had-session.v1'], ['session', 'od-cloud-accepted-account'],
+])('keeps the full iframe timeout with a %s marker %s', async (storage, key) => {
+  (storage === 'local' ? safeLocalStorage() : safeSessionStorage())?.setItem(key, '1');
   await act(async () => root.render(<Hosted />));
   await act(async () => vi.advanceTimersByTimeAsync(OD_SILENT_SIGNIN_TIMEOUT_MS - 1));
   expect(prompt).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(prompt).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the full window when storage cannot be read', async () => {
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+  await act(async () => root.render(<Hosted />));
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(prompt).not.toHaveBeenCalled();
+  expect(document.querySelector('iframe')).not.toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(document.querySelector('iframe')).toBeNull();
+});
+
+it('ignores a duplicate credential and lets an accepted exchange finish after expiry', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  const response = Promise.withResolvers<Response>();
+  const originalFetch = window.fetch;
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url !== '/auth/one-tap') return originalFetch(url);
+    exchange();
+    return response.promise;
+  });
+  await act(async () => root.render(<Hosted />));
+  await act(async () => {
+    callback({ credential: 'first' });
+    callback({ credential: 'duplicate' });
+  });
+  expect(exchange).toHaveBeenCalledOnce();
+  await act(async () => vi.advanceTimersByTimeAsync(900_001));
+  expect(cancel).not.toHaveBeenCalled();
+  summary.mockResolvedValueOnce(Response.json(signedIn));
+  await act(async () => response.resolve(Response.json({ authenticated: true, planTier: 'plus' })));
+  expect(document.body.textContent).toBe('signed-in');
 });
 
 it('does not prompt on the outgoing legacy handoff page and recovers after abandoned navigation', async () => {

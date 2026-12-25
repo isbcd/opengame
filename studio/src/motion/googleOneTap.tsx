@@ -823,7 +823,7 @@ export function useMotionGoogleOneTap({
       const startedMono = performance.now();
       let lifetimeMs: number;
       // Acquire a one-time anti-replay challenge bound to a same-origin HttpOnly cookie.
-      let challenge: { challengeId: string; nonce: string; clientId: string; expiresAt: string };
+      let challenge: { challengeId: string; nonce: string; clientId: string };
       try {
         const challengeRes = await fetch('/auth/one-tap/challenge', {
           method: 'POST',
@@ -854,13 +854,14 @@ export function useMotionGoogleOneTap({
           settleWithoutSignIn();
           return;
         }
-        const payload = (await challengeRes.json()) as Partial<typeof challenge>;
+        const payload = (await challengeRes.json()) as Partial<typeof challenge> & { expiresAt?: string };
         // HTTP Date has second precision. Count network time against the lifetime
         // and use the earlier of wall and monotonic deadlines after a clock change.
         const serverDate = Date.parse(challengeRes.headers.get('date') ?? '');
         const issuedAt = Number.isFinite(serverDate) ? serverDate + 1000 : startedAt;
-        lifetimeMs = Math.min(900_000, Date.parse(payload.expiresAt ?? '') - issuedAt);
-        if (!payload.challengeId || !payload.nonce || !payload.clientId || !Number.isFinite(lifetimeMs) || lifetimeMs <= 0) {
+        const expiry = typeof payload?.expiresAt === 'string' ? Date.parse(payload.expiresAt) : NaN;
+        lifetimeMs = Math.min(900_000, expiry - issuedAt);
+        if (!payload?.challengeId || !payload.nonce || !payload.clientId || !Number.isFinite(lifetimeMs) || lifetimeMs <= 0) {
           if (!isStale()) {
             void trackMotion('onetap_prompt_observed', {
               surface: 'motion_web',
@@ -876,7 +877,6 @@ export function useMotionGoogleOneTap({
           challengeId: payload.challengeId,
           nonce: payload.nonce,
           clientId: payload.clientId,
-          expiresAt: payload.expiresAt ?? '',
         };
       } catch (err) {
         if (!isStale()) {
@@ -939,7 +939,6 @@ export function useMotionGoogleOneTap({
       }
 
       if (!stillGuest()) return settleWithoutSignIn();
-      if (expired()) return;
       const isDesktopViewport = window.innerWidth >= ONETAP_DESKTOP_MIN_WIDTH;
       const currentDeviceType: 'desktop' | 'mobile' = isDesktopViewport ? 'desktop' : 'mobile';
       if (isDesktopViewport) {
@@ -984,6 +983,13 @@ export function useMotionGoogleOneTap({
           });
         }
       };
+
+      const scheduleExpiry = () => {
+        if (isStale() || expired()) return;
+        expiryTimer = window.setTimeout(scheduleExpiry, Math.max(1, Math.ceil(remainingMs())));
+      };
+      scheduleExpiry();
+      if (isStale()) return;
 
       // Initialize GIS (no deprecated use_fedcm_for_prompt; auto_select=false; cancel_on_tap_outside=false).
       promptOwner?.();
@@ -1183,11 +1189,6 @@ export function useMotionGoogleOneTap({
 
       if (isStale()) return;
 
-      const scheduleExpiry = () => {
-        if (!isStale() && !expired()) expiryTimer = window.setTimeout(scheduleExpiry, Math.max(1, Math.ceil(remainingMs())));
-      };
-      scheduleExpiry();
-      if (isStale()) return;
       void trackMotion('onetap_prompt_attempt', {
         surface: 'motion_web',
         attempt_id: attemptId,
