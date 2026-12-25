@@ -95,25 +95,3 @@
   font-size: var(--od-text-sm);
   line-height: 1.5;
 }
-
-.om-assets-guest-empty .om-button[data-primary] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--motion-space-8);
-  min-height: 36px;
-  padding: 0 var(--motion-space-16);
-  margin-top: var(--motion-space-4);
-  border: 0;
-  border-radius: var(--motion-radius-md);
-  background: var(--motion-action);
-  color: var(--motion-on-action);
-  font-size: var(--motion-text-sm);
-  font-weight: var(--motion-weight-semibold);
-  line-height: 1;
-  cursor: pointer;
-}
-
-.om-assets-guest-empty .om-button[data-primary]:hover {
-  background: var(--motion-action-hover);
-}

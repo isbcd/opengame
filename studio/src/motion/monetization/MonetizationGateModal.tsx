@@ -8,8 +8,8 @@ import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../../utils/platformHost';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { useAccountSummary, type CloudAccountSummary } from '../AccountSettings';
-import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../accountOffer';
+import { useAccountSummary } from '../AccountSettings';
+import { buildCloudSubscriptionUrl } from '../accountOffer';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { workspacePageHref } from '../workspacePageRouting';
 import { yearEndFields } from '../yearEndTracking';
@@ -35,12 +35,12 @@ import {
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
-  resolveWorkspaceBillingNotice,
+  resolveHostedWorkspaceBillingNotice,
   useMonetizationGate,
   type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
-import { adsBalanceDescription, adsPlanDescription, gateBundlePerk, gateHighResPerk, gateYearEndPromoCopy, isMarketingStudioGate } from './monetizationGateCopy';
+import { adsBalanceDescription, adsPlanDescription, gateBundlePerk, gateHighResPerk, gateYearEndPromoCopy, isMarketingStudioGate, teamNonOwnerGateNoticeCopy } from './monetizationGateCopy';
 import { describePlanGate, resolvePlanGateTier, type GatePresentation, type PlanGateTier } from './planGatePresentation';
 import './monetizationGate.css';
 
@@ -162,20 +162,7 @@ export function MonetizationGateModal() {
   const gate = useMonetizationGate();
   const openSubscriptionSettings = useOptionalWorkspaceChrome()?.openSubscriptionSettings;
   const { account, refresh } = useAccountSummary({ eager: false });
-  const storedHostedAccount = getHostedSubscriptionAccount();
-  const rawCloudAccount = account as CloudAccountSummary | null;
-  const hostedAccount = rawCloudAccount
-    ? {
-        ...storedHostedAccount,
-        ...rawCloudAccount,
-        appUserId: rawCloudAccount.appUserId ?? storedHostedAccount?.appUserId,
-        activeWorkspace: rawCloudAccount.activeWorkspace ?? storedHostedAccount?.activeWorkspace,
-        workspaces: rawCloudAccount.workspaces ?? storedHostedAccount?.workspaces,
-        authMode: rawCloudAccount.authMode ?? storedHostedAccount?.authMode,
-      }
-    : storedHostedAccount;
-  const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
-  const isTeamNonOwner = billingNotice.isTeamNonOwner;
+  const { hostedAccount, billingNotice, isTeamNonOwner } = resolveHostedWorkspaceBillingNotice(account);
   const campaign = useBlackFridayActive();
   const effectiveCampaign = campaign && !isTeamNonOwner;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(gate?.pageName ?? 'creative_studio') });
@@ -497,10 +484,7 @@ export function MonetizationGateModal() {
   }
 
   function handleOpenPricing(event: MouseEvent<HTMLAnchorElement>) {
-    if (isTeamNonOwner) {
-      event.preventDefault();
-      return;
-    }
+    if (isTeamNonOwner) { event.preventDefault(); return; }
     const activeEntryId = resolvedEntryIdRef.current;
     const activeTpl = resolveTemplateAttribution(gate);
     const clickContextExtras = gateTemplateContextExtras(activeTpl, gate?.subGate);
@@ -782,15 +766,7 @@ export function MonetizationGateModal() {
             {isTeamNonOwner && (
               <div className="om-mg-status" data-tone="notice" role="status" data-testid="monetization-gate-contact-owner">
                 <RemixIcon name="information-line" size={15} />
-                <span>
-                  {billingNotice.workspaceName
-                    ? isPastDue
-                      ? t('Only the owner of {workspace} can update workspace billing. Please contact your workspace owner to resolve this.', { workspace: billingNotice.workspaceName })
-                      : t('Only the owner of {workspace} can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.', { workspace: billingNotice.workspaceName })
-                    : isPastDue
-                      ? t('Only your team workspace owner can update workspace billing. Please contact your workspace owner to resolve this.')
-                      : t('Only your team workspace owner can manage credits or upgrade the workspace plan. Please contact your workspace owner to continue.')}
-                </span>
+                <span>{teamNonOwnerGateNoticeCopy(billingNotice.workspaceName, isPastDue, t)}</span>
               </div>
             )}
 

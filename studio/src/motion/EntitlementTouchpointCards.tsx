@@ -73,7 +73,7 @@ export function AssetsGuestEmptyState({ suppressViewTracking = false }: { suppre
             hook_id: 'onboarding_signin',
             entry_id: clickedEntryId,
           });
-          openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId, signInClickTracked: true });
+          openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId, signInClickTracked: true }, { signInClickReported: true });
         }}
       >
         <RiLoginBoxLine size={16} />

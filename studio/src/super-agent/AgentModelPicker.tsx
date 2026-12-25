@@ -911,10 +911,7 @@ export function AgentModelPicker({
             locale, source: yearEndSource, entryId: campaignEntryId, studioId, account, cloudWeb, persistAuthContext,
           });
           const openYearEndBar = (event: MouseEvent<HTMLAnchorElement>) => {
-            if (isTeamNonOwner) {
-              event.preventDefault();
-              return;
-            }
+            if (isTeamNonOwner) { event.preventDefault(); return; }
             const clickedId = campaignEntryId;
             const method = interactionMethod(event);
             event.currentTarget.href = pricingHref(cloudWeb);
@@ -937,10 +934,7 @@ export function AgentModelPicker({
               href={pricingHref()}
               {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
               onClick={openYearEndBar}
-              onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {
-                if (event.button !== 1) return;
-                openYearEndBar(event);
-              }}
+              onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => { if (event.button === 1) openYearEndBar(event); }}
             >
               {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
               {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {

@@ -241,6 +241,26 @@ export function resolveWorkspaceBillingNotice(
   };
 }
 
+/** Merges live account summary with the hosted fallback snapshot and resolves team billing permissions. */
+export function resolveHostedWorkspaceBillingNotice(
+  account?: CloudAccountSummary | HostedSubscriptionAccount | null,
+) {
+  const stored = getHostedSubscriptionAccount();
+  const raw = account as CloudAccountSummary | null | undefined;
+  const hostedAccount = raw
+    ? {
+        ...stored,
+        ...raw,
+        appUserId: raw.appUserId ?? stored?.appUserId,
+        activeWorkspace: raw.activeWorkspace ?? stored?.activeWorkspace,
+        workspaces: raw.workspaces ?? stored?.workspaces,
+        authMode: raw.authMode ?? stored?.authMode,
+      }
+    : stored;
+  const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
+  return { hostedAccount, billingNotice, isTeamNonOwner: billingNotice.isTeamNonOwner };
+}
+
 /** Reads an optional `?previewGate=plan|balance|concurrency|resolution` query parameter for QA and PM preview. */
 export function readPreviewGateFromSearch(search: string): MonetizationGateRequest | null {
   const param = new URLSearchParams(search).get('previewGate');

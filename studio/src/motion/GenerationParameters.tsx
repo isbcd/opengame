@@ -252,8 +252,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
   onChange: (draft: ParameterDraft) => void;
 }) {
   const { t } = useI18n();
-  const { account } = useAccountSummary({ eager: false });
-  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(useAccountSummary({ eager: false }).account as CloudAccountSummary | null).isTeamNonOwner;
   const customVoiceIdEnabled = useCloudFeatureEnabled('customVoiceId');
   const campaign = useBlackFridayActive() && !suppressCampaign && !isTeamNonOwner;
   // Touchpoint 08 entry: shared by the hint's exposure, its click and the resolution gate it opens (which reports the outcome).
@@ -417,11 +416,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
     const yearEnd = yearEndFields('ye_08', { campaign, targetTier: 'pro', fallbackPlan: peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan });
     const modality = model.modality === 'image' || model.modality === 'video' || model.modality === 'audio' ? { modality: model.modality } : {};
     return (
-      <Button
-        variant="plain"
-        type="button"
-        className="om-resolution-yearend-hint"
-        onClick={event => {
+      <Button variant="plain" type="button" className="om-resolution-yearend-hint" onClick={event => {
           reportYearEndClick('creative_studio', 'generation_params', 'open_upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, interaction_method: interactionMethod(event), ...modality });
           reportYearEndClickV2('resolution_hint', 'studio', resolutionHintEntryId);
           setOpenPopover(null);

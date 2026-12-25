@@ -358,10 +358,7 @@ export function FableModelHubView({
   const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', activeBfEntryId, { studioId: 'game', modality: 'all', hubId: hub.id });
   // The pill opens the console plans dialog; a guest signs in first and the dialog follows.
   const claimBfOffer = (event: ReactMouseEvent<HTMLAnchorElement>) => {
-    if (isTeamNonOwner) {
-      event.preventDefault();
-      return;
-    }
+    if (isTeamNonOwner) { event.preventDefault(); return; }
     const clickedId = activeBfEntryId;
     markBfPillCheckoutReturn(clickedId);
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', clickedId, {
@@ -449,15 +446,7 @@ export function FableModelHubView({
                 <span>{eyebrowText} · {hub.vendor}</span>
               </span>
               {bfActive && !isUltra && !isTeamNonOwner && (
-                <a
-                  className="om-hub-promo-pill"
-                  href={pricingHref}
-                  {...pricingLinkTargetProps()}
-                  onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
-                  onClick={claimBfOffer}
-                >
-                  {t('Up to 60% Off')}
-                </a>
+                <a className="om-hub-promo-pill" href={pricingHref} {...pricingLinkTargetProps()} onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }} onClick={claimBfOffer}>{t('Up to 60% Off')}</a>
               )}
             </div>
 
