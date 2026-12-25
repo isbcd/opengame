@@ -260,6 +260,20 @@
       "when": 1798704000000,
       "tag": "0036_html_community_deployments",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798790400000,
+      "tag": "0037_html_community_seo_enrichment",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798876800000,
+      "tag": "0038_html_review_cards",
+      "breakpoints": true
     }
   ]
 }

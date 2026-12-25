@@ -330,6 +330,7 @@ export interface AuthStore {
     accessExpiresAt: Date;
     refreshExpiresAt: Date | null;
   }): Promise<OAuthTokenRecord>;
+  findActiveOAuthTokenById(tokenId: string): Promise<OAuthTokenRecord | null>;
   findActiveOAuthTokenByAccessHash(accessTokenHash: string): Promise<OAuthTokenRecord | null>;
   findActiveOAuthTokenByRefreshHash(refreshTokenHash: string): Promise<OAuthTokenRecord | null>;
   /** Any row (including revoked/expired) for refresh-token reuse detection. */
@@ -844,6 +845,11 @@ export class InMemoryAuthStore implements AuthStore {
     };
     this.oauthTokens.set(record.id, record);
     return record;
+  }
+
+  async findActiveOAuthTokenById(tokenId: string): Promise<OAuthTokenRecord | null> {
+    const row = this.oauthTokens.get(tokenId);
+    return row && !row.revokedAt && row.accessExpiresAt.getTime() > Date.now() ? row : null;
   }
 
   async findActiveOAuthTokenByAccessHash(accessTokenHash: string): Promise<OAuthTokenRecord | null> {
@@ -1669,6 +1675,13 @@ export function createPgAuthStore(db: Database): AuthStore {
         )
         .returning();
       return row;
+    },
+
+    async findActiveOAuthTokenById(tokenId) {
+      const [row] = await db.select().from(oauthTokens).where(and(
+        eq(oauthTokens.id, tokenId), isNull(oauthTokens.revokedAt), gt(oauthTokens.accessExpiresAt, new Date()),
+      )).limit(1);
+      return row ?? null;
     },
 
     async findActiveOAuthTokenByAccessHash(accessTokenHash) {

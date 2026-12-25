@@ -1,5 +1,5 @@
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { sha256Canonical } from '../../../shared/idempotency-key.ts';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { HtmlBundleOptimizationSummary } from '../../../shared/html-bundle-treeshake.ts';
 import {
   HTML_COMMUNITY_REACTIONS,
@@ -35,8 +35,17 @@ import {
   computeSuggestedAuthors,
   rankHtmlCommunityFeed,
 } from '../../../shared/html-community-ranking.ts';
+import { reviewSettings, type ReviewConfig } from './review-card.ts';
+import { createReviewerPreview, type ReviewTarget } from './reviewer-preview.ts';
 import { createCloudHtmlCatalog } from './curated-catalog.ts';
-import { assertFreeQuotas, assertOwnerMayEdit, canViewItem, createHtmlCommunityPolicy, HtmlCommunityError, needsManualReview } from './policy.ts';
+import { automaticReviewSource, queuePendingReview, retainListingReview, savePublication, canViewItem, readReviewSource, assertFreeQuotas, assertOwnerMayEdit, createHtmlCommunityPolicy, HtmlCommunityError, linkPreflight, needsManualReview, publicationReview, reviewedPreflight, assertProfileVersion } from './policy.ts';
+import { acceptsSeoDraft, currentSeoDraft, displayHtmlItem, seoVersion, stageSeoDraft } from './seo-review.ts';
+import { warnSeo } from './seo-client.ts';
+import {
+  applySeoEnrichmentToItem,
+  enrichHtmlSubmissionSeo,
+  type HtmlSeoLlmConfig,
+} from './seo-enrichment.ts';
 import {
   emptyHtmlStats,
   executeUploadAndDeploy,
@@ -58,11 +67,14 @@ export { HtmlCommunityError, type UploadAndDeployInput };
 const STATEFUL_TOGGLE_ACTIONS = new Set<HtmlUserEngagementAction>(['like', 'bookmark', 'reaction', 'not_interested']);
 
 export class HtmlCommunityService {
+  private readonly enqueueReview?: typeof queuePendingReview;
+  readonly reviewerPreview: ReturnType<typeof createReviewerPreview>;
   private readonly store: HtmlCommunityStorePort;
   private readonly publisher: HtmlArtifactPublisherPort;
   private readonly policy: HtmlPolicyPort;
   private readonly catalog: HtmlCatalogPort;
   private readonly adminToken?: string;
+  private readonly seoLlmConfig?: HtmlSeoLlmConfig;
 
   constructor(options: {
     store: HtmlCommunityStorePort;
@@ -70,12 +82,19 @@ export class HtmlCommunityService {
     policy?: HtmlPolicyPort;
     catalog?: HtmlCatalogPort;
     adminToken?: string;
+    reviewConfig?: ReviewConfig;
+    reviewLogger?: Parameters<typeof reviewSettings>[1];
+    seoLlmConfig?: HtmlSeoLlmConfig;
   }) {
     this.store = options.store;
+    const review = options.reviewConfig && reviewSettings(options.reviewConfig, options.reviewLogger);
+    this.reviewerPreview = createReviewerPreview(this.store, review?.preview);
+    if (this.reviewerPreview) this.enqueueReview = queuePendingReview;
     this.publisher = options.publisher;
     this.policy = options.policy ?? createHtmlCommunityPolicy();
     this.catalog = options.catalog ?? createCloudHtmlCatalog();
     this.adminToken = options.adminToken?.trim() || undefined;
+    this.seoLlmConfig = options.seoLlmConfig;
   }
 
   get maxUploadBytes() {
@@ -94,17 +113,26 @@ export class HtmlCommunityService {
       byId.set(item.id, { ...item, stats: mergeStats(item.stats, statsMap.get(item.id)) });
     }
     for (const sub of submissions) {
-      byId.set(sub.id, { ...sub, stats: statsMap.get(sub.id) ?? sub.stats });
+      byId.set(sub.id, { ...displayHtmlItem(sub), stats: statsMap.get(sub.id) ?? sub.stats });
     }
     return [...byId.values()];
   }
 
-  private async loadPublicCorpus(limit = 500): Promise<HtmlCommunityItem[]> {
-    const [seeded, submissions] = await Promise.all([
-      this.catalog.loadCuratedItems(),
+  private async readCatalog(requireComplete = false) {
+    try {
+      return { items: await this.catalog.loadCuratedItems(), partial: false };
+    } catch (error) {
+      if (requireComplete || !this.catalog.loadFallbackItems) throw error;
+      return { items: await this.catalog.loadFallbackItems(), partial: true };
+    }
+  }
+
+  private async loadPublicCorpus(limit = 500, requireComplete = false): Promise<HtmlCommunityItem[]> {
+    const [catalog, submissions] = await Promise.all([
+      this.readCatalog(requireComplete),
       this.store.listPublicSubmissions(limit),
     ]);
-    return this.attachStats(seeded, submissions);
+    return this.attachStats(catalog.items, submissions);
   }
 
   private async resolveSingleItem(
@@ -114,10 +142,13 @@ export class HtmlCommunityService {
     const sub = await store.getSubmission(idOrSlug);
     if (sub) {
       const persisted = await store.getStats(sub.id);
-      return { item: { ...sub, stats: persisted ?? sub.stats }, baseStats: emptyHtmlStats() };
+      return { item: { ...displayHtmlItem(sub), stats: persisted ?? sub.stats }, baseStats: emptyHtmlStats() };
     }
-    const seeded = await this.catalog.loadCuratedItems();
-    const match = seeded.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
+    const { items, partial } = await this.readCatalog();
+    const match = items.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
+    if (!match && partial) {
+      throw new HtmlCommunityError(503, 'CATALOG_UNAVAILABLE', 'HTML Explore catalog temporarily unavailable');
+    }
     if (!match) return null;
     const persisted = await store.getStats(match.id);
     return { item: { ...match, stats: mergeStats(match.stats, persisted) }, baseStats: match.stats };
@@ -132,29 +163,33 @@ export class HtmlCommunityService {
   }
 
   private async saveOwnerSubmission(
-    viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null, expectedRevision?: string, deploying = false,
+    viewer: HtmlCloudViewer, item: HtmlCommunityItem, previous: HtmlCommunityItem | null, expectedRevision?: string, upload = false,
   ) {
     if (!viewer.userId || item.authorId !== viewer.userId) {
       throw new HtmlCommunityError(403, 'FORBIDDEN', 'Only the owner can save this submission');
     }
-    return this.store.withUserLock(viewer.userId, async store => {
+    const source = await automaticReviewSource(item, this.policy, this.publisher);
+    const { saved, screening } = await this.store.withUserLock(viewer.userId, async store => {
       const current = await store.getSubmission(item.id);
       this.assertApprovedRevision(current, expectedRevision);
       assertOwnerMayEdit(current?.moderationStatus);
       if (current?.authorId !== previous?.authorId || current?.updatedAt !== previous?.updatedAt
+        || current?.moderationStatus !== previous?.moderationStatus
         || current?.visibility !== previous?.visibility || current?.snapshotRevision !== previous?.snapshotRevision) {
         throw new HtmlCommunityError(409, 'SUBMISSION_CHANGED', 'The submission changed. Refresh and try again.');
       }
-      const consumesSlot = deploying || !current;
+      const consumesSlot = upload || !current;
       await assertFreeQuotas(this.policy, store, viewer, item.visibility, current?.visibility, consumesSlot);
-      const saved = await store.upsertSubmission(item);
+      const result = await savePublication(store, item, current, source, !!this.seoLlmConfig?.enabled, upload, this.enqueueReview);
       if (consumesSlot) await store.recordDeployment(item.authorId);
-      return saved;
+      return result;
     });
+    if (screening || acceptsSeoDraft(saved)) this.scheduleSeoEnrichment(saved, source, screening);
+    return saved;
   }
 
-  async listPublicSeoItems(): Promise<HtmlCommunityItem[]> {
-    const corpus = await this.loadPublicCorpus(1000);
+  async listPublicSeoItems(options?: { requireComplete?: boolean }): Promise<HtmlCommunityItem[]> {
+    const corpus = await this.loadPublicCorpus(1000, options?.requireComplete);
     return corpus.filter((item) => isVisibleInPublicHtmlCommunity(item));
   }
 
@@ -185,6 +220,12 @@ export class HtmlCommunityService {
     };
   }
 
+  readonly createReviewerPreviewUrl = async (target: ReviewTarget): Promise<string> => {
+    const url = await this.reviewerPreview?.createReviewerPreviewUrl(target);
+    if (!url) throw new HtmlCommunityError(404, 'REVIEW_UNAVAILABLE', 'Review preview unavailable.');
+    return url;
+  };
+
   async getSnapshotAccess(slugOrId: string): Promise<{
     item: HtmlCommunityItem;
     allowIndex: boolean;
@@ -198,13 +239,13 @@ export class HtmlCommunityService {
     }
     if (needsManualReview(sub)) return null;
     return {
-      item: sub,
+      item: displayHtmlItem(sub),
       allowIndex: isVisibleInPublicHtmlCommunity(sub),
     };
   }
 
-  readSnapshotFile(snapshotRevision: string, relativePath: string): Promise<Buffer> {
-    return this.publisher.readSnapshotFile(snapshotRevision, relativePath);
+  readSnapshotFile(snapshotRevision: string, relativePath: string, maxBytes?: number): Promise<Buffer> {
+    return this.publisher.readSnapshotFile(snapshotRevision, relativePath, maxBytes);
   }
 
   readProfileMedia(key: string): Promise<{ bytes: Buffer; contentType: string } | null> {
@@ -302,6 +343,128 @@ export class HtmlCommunityService {
     };
   }
 
+  private scheduleSeoEnrichment(item: HtmlCommunityItem, htmlSource?: string | null, screening = false): void {
+    const task = this.runSeoEnrichment(item, htmlSource, screening);
+    if (!screening || !this.enqueueReview) {
+      void task.catch(() => warnSeo('background'));
+      return;
+    }
+    const version = seoVersion(item);
+    let superseded = false;
+    void task.then(result => { superseded = seoVersion(result) !== version; })
+      .finally(() => this.store.finishReviewScreening(item.id, version, superseded))
+      .catch(() => warnSeo('background'));
+  }
+
+  private async runSeoEnrichment(
+    item: HtmlCommunityItem,
+    htmlSource?: string | null, screening = false,
+  ): Promise<HtmlCommunityItem> {
+    const eligible = (row: HtmlCommunityItem) => screening
+      ? row.visibility === 'public' && row.moderationStatus === 'pending' : acceptsSeoDraft(row);
+    if (!eligible(item)) return item;
+    const resolvedHtml = htmlSource || await readReviewSource(item, this.publisher);
+    const current = await this.store.getSubmission(item.id);
+    if (!current || current.id !== item.id) {
+      throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    }
+    if (!eligible(current) || current.updatedAt !== item.updatedAt ||
+        current.snapshotRevision !== item.snapshotRevision || current.moderationStatus !== item.moderationStatus) return current;
+    const version = seoVersion(current);
+    const hash = createHash('sha256').update(JSON.stringify([
+      current.title, current.description, current.category, current.tags, resolvedHtml,
+    ])).digest('hex');
+    if (current.seoEnrichment?.contentHash === hash) return current;
+    let denied = false;
+    const result = await enrichHtmlSubmissionSeo(
+      {
+        title: current.title,
+        description: current.description,
+        category: current.category,
+        tags: current.tags,
+        authorName: current.authorName,
+        htmlSource: resolvedHtml,
+      },
+      {
+        ...this.seoLlmConfig,
+        beforeRequest: async (retry) => {
+          denied = true;
+          if (!current.authorId || !await this.seoLlmConfig?.reserve?.(current.authorId, current.id, hash, retry)) return false;
+          const fresh = await this.store.getSubmission(current.id);
+          denied = !fresh || fresh.id !== current.id || !eligible(fresh) ||
+            seoVersion(fresh) !== version;
+          return !denied;
+        },
+      },
+    );
+    if (denied) return current;
+    result.enrichment.contentHash = hash;
+    const { moderationHint, source } = result.enrichment;
+    if (screening && source === 'llm' && (moderationHint === 'review' || moderationHint === 'thin')) {
+      return retainListingReview(this.store, current, moderationHint, this.enqueueReview);
+    }
+    if (screening && (result.enrichment.source !== 'llm' || result.enrichment.partial ||
+        result.enrichment.moderationHint !== 'clean' || result.enrichment.failureReason)) return current;
+    const approvedAt = screening ? Math.max(Date.now(), current.updatedAt + 1) : undefined;
+    const target = approvedAt ? { ...current, moderationStatus: 'approved' as const, updatedAt: approvedAt } : current;
+    const draft = stageSeoDraft(target, applySeoEnrichmentToItem(target, result).seoEnrichment!);
+    const saved = await this.store.updateSeoDraft(current, draft, approvedAt);
+    if (saved) return saved;
+    const latest = await this.store.getSubmission(item.id);
+    if (!latest || latest.id !== item.id) {
+      throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    }
+    return latest;
+  }
+
+  async listSeoReviews(providedToken: string | undefined, offset = 0) {
+    this.assertAdminToken(providedToken);
+    const rows = await this.store.listSeoReviews(51, offset);
+    const items = rows.slice(0, 50).flatMap(item => {
+      const current = currentSeoDraft(item);
+      if (current?.review.status !== 'pending') return [];
+      const { version, digest, reasons } = current.review;
+      const { seoTitle, seoDescription, seoOverview, suggestedTags, suggestedCategory, faqs, suggestedTranslations } = current.fields;
+      return [{
+        id: item.id, title: item.title, version, digest, reasons,
+        draft: { seoTitle, seoDescription, seoOverview, suggestedCategory, suggestedTags, faqs, suggestedTranslations },
+      }];
+    });
+    return { items, nextOffset: rows.length > 50 ? offset + 50 : null };
+  }
+
+  async reviewSeoDraft(input: {
+    providedToken?: string; id: string; version: string; digest: string; decision: 'approved' | 'rejected';
+  }) {
+    this.assertAdminToken(input.providedToken);
+    const item = await this.store.getSubmission(input.id);
+    const current = item && currentSeoDraft(item);
+    const stale = () => new HtmlCommunityError(409, 'STALE_REVIEW', 'Refresh the review queue');
+    if (!item || item.id !== input.id || !current || current.review.version !== input.version ||
+        current.review.digest !== input.digest) throw stale();
+    const withdrawal = input.decision === 'rejected' && current.review.status === 'approved';
+    if (current.review.status !== 'pending' && !withdrawal) throw stale();
+    const saved = await this.store.updateSeoDraft(item, {
+      ...current.fields, review: { ...current.review, status: input.decision },
+    });
+    if (!saved) throw stale();
+    return { id: item.id, decision: input.decision };
+  }
+
+  async enrichSubmissionSeo(options: {
+    itemId: string;
+    providedToken?: string;
+    htmlSource?: string | null;
+  }): Promise<{ submission: HtmlCommunityItem }> {
+    this.assertAdminToken(options.providedToken);
+    const existing = await this.store.getSubmission(options.itemId);
+    if (!existing) {
+      throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
+    }
+    const submission = await this.runSeoEnrichment(existing, options.htmlSource);
+    return { submission };
+  }
+
   async getOwnedSubmission(viewer: HtmlCloudViewer, id: string): Promise<HtmlCommunityItem> {
     if (!viewer.signedIn || !viewer.userId) throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
     const item = await this.store.getSubmission(id);
@@ -326,7 +489,7 @@ export class HtmlCommunityService {
     if (expectedRevision && input.submissionId) {
       this.assertApprovedRevision(await this.getOwnedSubmission(viewer, input.submissionId), expectedRevision);
     }
-    return executeUploadAndDeploy(
+    const result = await executeUploadAndDeploy(
       {
         store: this.store,
         publisher: this.publisher,
@@ -337,12 +500,15 @@ export class HtmlCommunityService {
       viewer,
       input,
     );
+    return result;
   }
 
   async createSubmission(
     viewer: HtmlCloudViewer,
     input: {
       submissionId?: string;
+      snapshotRevision?: string;
+      updatedAt?: number;
       title?: string;
       description?: string;
       category?: HtmlCommunityCategory;
@@ -371,6 +537,15 @@ export class HtmlCommunityService {
 
     const visibility: HtmlCommunityVisibility = input.visibility ?? (existing?.visibility === 'private' ? 'private' : 'public');
     this.policy.assertCanUseVisibility(viewer, visibility);
+
+    if (existing?.visibility === 'private' && input.visibility === undefined) {
+      throw new HtmlCommunityError(409, 'VISIBILITY_REQUIRED', 'Choose public visibility before submitting this work.');
+    }
+    if (existing?.snapshotRevision && (input.shareUrl || input.snapshotRevision)) assertProfileVersion(existing, input);
+    if (existing?.snapshotRevision && input.shareUrl === existing.shareUrl
+      && (input.previewUrl === undefined || input.previewUrl === existing.previewUrl)) {
+      return this.updateSubmissionSettings(viewer, existing.id, { visibility }, sha256Canonical(existing), 'submit');
+    }
 
     const resolvedTitle = (input.title ?? existing?.title ?? '').trim();
     const resolvedShareUrl = (input.shareUrl ?? existing?.shareUrl ?? '').trim();
@@ -422,15 +597,7 @@ export class HtmlCommunityService {
       showShareShell: input.showShareShell ?? existing?.showShareShell ?? false,
       snapshotRevision: existing?.snapshotRevision ?? null,
       entryPath: existing?.entryPath ?? null,
-      // A link has no complete bundle manifest. Never attest to a previous upload's checks.
-      preflight: {
-        ok: false,
-        warnings: ['Review the submitted links manually or upload the complete bundle for automated checks.'],
-        autoScore: 0,
-        checkedAt: now,
-        fileCount: 0,
-        totalBytes: 0,
-      },
+      preflight: linkPreflight(now),
       allowRemix: input.allowRemix ?? existing?.allowRemix ?? true,
       remixOfId: existing?.remixOfId ?? null,
       qualityScore: 0,
@@ -439,7 +606,8 @@ export class HtmlCommunityService {
       publishedAt: existing?.publishedAt ?? now,
       stats: (await this.store.getStats(id)) ?? emptyHtmlStats(),
     };
-    return { submission: await this.saveOwnerSubmission(viewer, item, existing) };
+    const saved = await this.saveOwnerSubmission(viewer, item, existing);
+    return { submission: saved };
   }
 
   async updateSubmissionSettings(
@@ -453,6 +621,7 @@ export class HtmlCommunityService {
       description?: string;
     },
     expectedRevision?: string,
+    intent: 'settings' | 'submit' = 'settings',
   ): Promise<{ submission: HtmlCommunityItem }> {
     if (!viewer.signedIn || !viewer.userId) {
       throw new HtmlCommunityError(401, 'UNAUTHORIZED', 'Sign in required');
@@ -466,24 +635,18 @@ export class HtmlCommunityService {
     const nextVisibility = patch.visibility ?? existing.visibility;
     this.policy.assertCanUseVisibility(viewer, nextVisibility);
 
-    const nextModeration: HtmlCommunityModerationStatus =
-      nextVisibility === 'public' && existing.moderationStatus === 'none'
-        ? 'pending'
-        : nextVisibility !== 'public' && existing.moderationStatus === 'pending' && !needsManualReview(existing)
-          ? 'none'
-          : existing.moderationStatus;
-
     const updated: HtmlCommunityItem = {
       ...existing,
       title: patch.title?.trim().slice(0, 160) || existing.title,
       description: patch.description !== undefined ? patch.description.trim().slice(0, 2000) : existing.description,
       visibility: nextVisibility,
-      moderationStatus: nextModeration,
+      ...publicationReview(existing, nextVisibility, intent),
       showShareShell: patch.showShareShell ?? existing.showShareShell ?? false,
       allowRemix: patch.allowRemix ?? existing.allowRemix,
       updatedAt: Date.now(),
     };
-    return { submission: await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision) };
+    const saved = await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision);
+    return { submission: displayHtmlItem(saved) };
   }
 
   async withdrawSubmission(viewer: HtmlCloudViewer, id: string, expectedRevision?: string): Promise<{ submission: HtmlCommunityItem }> {
@@ -494,9 +657,10 @@ export class HtmlCommunityService {
     assertOwnerMayEdit(existing?.moderationStatus);
     const updated: HtmlCommunityItem = {
       ...existing, visibility: 'unlisted', updatedAt: Date.now(),
-      moderationStatus: needsManualReview(existing) ? 'pending' : 'none',
+      ...publicationReview(existing, 'unlisted', 'withdraw'),
     };
-    return { submission: await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision) };
+    const saved = await this.saveOwnerSubmission(viewer, updated, existing, expectedRevision);
+    return { submission: displayHtmlItem(saved) };
   }
 
   async deleteSubmission(viewer: HtmlCloudViewer, id: string): Promise<{ deleted: boolean }> {
@@ -610,10 +774,10 @@ export class HtmlCommunityService {
   }
 
   async getProfile(viewer: HtmlCloudViewer): Promise<HtmlUserProfileResponse> {
-    const [profile, authorSubs, seeded] = await Promise.all([
+    const [profile, authorSubs, { items: seeded }] = await Promise.all([
       this.resolveProfile(viewer),
       viewer.userId ? this.store.listAuthorSubmissions(viewer.userId, 200) : Promise.resolve([]),
-      this.catalog.loadCuratedItems(),
+      this.readCatalog(),
     ]);
 
     const referencedIds = new Set([...profile.bookmarkedIds, ...profile.likedIds]);
@@ -630,10 +794,10 @@ export class HtmlCommunityService {
     ];
     const statsMap = await this.store.getStatsByIds(allRelevantIds);
 
-    const publications = authorSubs.map((sub) => ({ ...sub, stats: statsMap.get(sub.id) ?? sub.stats }));
+    const publications = authorSubs.map((sub) => ({ ...displayHtmlItem(sub), stats: statsMap.get(sub.id) ?? sub.stats }));
     const itemLookup = new Map<string, HtmlCommunityItem>();
     for (const item of publications) itemLookup.set(item.id, item);
-    for (const sub of extraSubmissions) itemLookup.set(sub.id, { ...sub, stats: statsMap.get(sub.id) ?? sub.stats });
+    for (const sub of extraSubmissions) itemLookup.set(sub.id, { ...displayHtmlItem(sub), stats: statsMap.get(sub.id) ?? sub.stats });
     for (const id of referencedIds) {
       const seed = seededMap.get(id);
       if (seed && !itemLookup.has(id)) itemLookup.set(id, { ...seed, stats: mergeStats(seed.stats, statsMap.get(id)) });
@@ -777,17 +941,44 @@ export class HtmlCommunityService {
     this.assertAdminToken(input.providedToken);
     const existing = await this.store.getSubmission(input.itemId);
     if (!existing) throw new HtmlCommunityError(404, 'NOT_FOUND', 'Submission not found');
-    const now = Date.now();
+    const updated = await this.writeModeration(this.store, existing, input);
+    this.afterModeration(updated);
+    return { submission: displayHtmlItem(updated) };
+  }
+
+  async moderateReviewCard(store: HtmlCommunityStorePort, input: {
+    submissionId: string; version: string; actorId: string; decision: 'approved' | 'rejected' | 'taken_down';
+  }) {
+    const item = await store.getSubmission(input.submissionId);
+    if (!item || item.id !== input.submissionId || item.visibility !== 'public' ||
+        item.moderationStatus !== 'pending' || seoVersion(item) !== input.version) return null;
+    try {
+      return await this.writeModeration(store, item, input);
+    } catch (error) {
+      if (error instanceof HtmlCommunityError && error.code === 'SUBMISSION_CHANGED') return null;
+      throw error;
+    }
+  }
+
+  afterModeration(updated: HtmlCommunityItem) {
+    if (acceptsSeoDraft(updated)) this.scheduleSeoEnrichment({ ...updated, seoEnrichment: undefined });
+  }
+
+  private async writeModeration(store: HtmlCommunityStorePort, existing: HtmlCommunityItem, input: {
+    actorId: string; decision: HtmlModerationDecision; reason?: string | null; editorialRank?: number | null;
+  }) {
+    const now = Math.max(Date.now(), existing.updatedAt + 1);
     const updated: HtmlCommunityItem = {
       ...existing,
       moderationStatus: input.decision,
+      preflight: reviewedPreflight(existing, input.decision),
       moderationReason: input.reason?.trim().slice(0, 500) || null,
       reviewedAt: now,
       editorialRank: input.editorialRank !== undefined ? input.editorialRank : existing.editorialRank,
       updatedAt: now,
     };
-    await this.store.upsertSubmission(updated, 'moderator');
-    await this.store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
-    return { submission: updated };
+    await store.upsertSubmission({ ...updated, expected: existing }, 'moderator');
+    await store.appendModerationLog({ itemId: existing.id, decision: input.decision, reason: updated.moderationReason ?? null, actorId: input.actorId });
+    return updated;
   }
 }

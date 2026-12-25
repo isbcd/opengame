@@ -18,6 +18,7 @@ import {
   type AuthStore,
   type OAuthAuthMethod,
   type OAuthClientRecord,
+  type OAuthTokenRecord,
 } from './store.ts';
 
 export const OAUTH_ACCESS_TOKEN_PREFIX = 'om_oat_';
@@ -735,6 +736,14 @@ export async function verifyOAuthAccessToken(
   const row = await store.findActiveOAuthTokenByAccessHash(computedHash);
   if (!row) return null;
   if (!timingSafeStringEqual(computedHash, row.accessTokenHash)) return null;
+  return activeOAuthContext(store, row, options);
+}
+
+/** Resolve current access from a live record after authenticating the request. */
+export async function activeOAuthContext(
+  store: AuthStore, row: OAuthTokenRecord,
+  options: { authMode: AuthMode; expectedResource: string; cache?: AuthKeyValueCache },
+): Promise<AuthContext | null> {
 
   if (row.resource) {
     const expected = normalizeResourceUrl(options.expectedResource);
