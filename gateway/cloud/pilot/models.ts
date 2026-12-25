@@ -58,13 +58,6 @@ function catalogCacheKey(env: NodeJS.ProcessEnv = process.env): string {
   return pilotAddresses(env).join(',');
 }
 
-/** Returns the last known public (guest) cloud model list for the active Pilot configuration, or null if none was fetched yet. */
-function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): CloudModel[] | null {
-  const key = catalogCacheKey(env);
-  if (!key || !cachedPublicCatalog || cachedPublicCatalog.key !== key) return null;
-  return cachedPublicCatalog.models;
-}
-
 /** Clears the process-wide public cloud model cache (for tests). */
 export function resetCloudModelCacheForTest(): void {
   cachedPublicCatalog = null;
@@ -75,8 +68,12 @@ export function resetCloudModelCacheForTest(): void {
 export async function guestPilotDirectory(origin: string, allowStaticFallback = false): Promise<AgentRuntimeDirectory> {
   const models = await listPublicCloudModels({ freshOnly: true });
   if (models?.length) return pilotPickerDirectory(models, origin, 'guest');
-  const cached = getCachedCloudModels();
-  const fallback = allowStaticFallback && !cached?.length ? await listCloudModels() : cached;
+  const key = catalogCacheKey();
+  const cached = key && cachedPublicCatalog?.key === key ? cachedPublicCatalog.models : null;
+  // Keep Free choices available offline, but expire locks at the same time as signed-in previews.
+  const fallback = cached?.length
+    ? cachedPickerCatalog(key, PICKER_CATALOG_MAX_AGE_MS) ?? cached.filter(model => pilotFreeModels.has(model.value))
+    : allowStaticFallback ? await listCloudModels() : cached;
   return pilotPickerDirectory(fallback, origin, 'guest');
 }
 
@@ -131,7 +128,7 @@ export async function pilotPickerDirectory(
   let visible = models;
   if (audience === 'guest') {
     const locked = new Set(previews.map(({ provider, id }) => `${provider}/${id}`));
-    visible = models.filter(model => pilotFreeModels.has(model.value) || locked.has(model.value));
+    visible = models.filter(model => (!model.hasNonTextOutput && pilotFreeModels.has(model.value)) || locked.has(model.value));
     if (visible.length && !visible.some(model => model.isDefault)) {
       const fallback = visible.find(model => pilotFreeModels.has(model.value)) ?? visible[0];
       visible = visible.map(model => model === fallback ? { ...model, isDefault: true } : model);

@@ -275,6 +275,20 @@ it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked row
   closeMonetizationGate();
 });
 
+it('keeps guest previews locked when the local session still appears signed in', async () => {
+  const onChangeSelection = vi.fn();
+  const models = [{ id: 'p/a', label: 'Alpha' }, { id: 'p/b', label: 'Beta' }];
+  await mount({ locked: 'plus', models, onChangeSelection });
+  await searchModels('Beta');
+  const rows = document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]');
+  expect(rows).toHaveLength(1);
+  expect(rows[0].closest('[data-locked]')).not.toBeNull();
+  await act(async () => rows[0].click());
+  expect(onChangeSelection).not.toHaveBeenCalled();
+  expect(getMonetizationGateSnapshot()).toMatchObject({ requiredPlan: 'plus' });
+  closeMonetizationGate();
+});
+
 it('marks only granted chats covered by the current active signup grant', async () => {
   const summary = vi.spyOn(accounts, 'useAccountSummary');
   const models = [{ id: 'p/a', label: 'Alpha' }, { id: 'p/image', label: 'Image' }];

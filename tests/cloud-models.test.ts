@@ -317,6 +317,53 @@ describe('public cloud model catalog and fallback', () => {
     assert.equal(reads, 5);
   });
 
+  it('expires guest and signed-in locks together while retaining cached Free models', async t => {
+    setupPickerCatalog(t);
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const free = ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-1214'].map(id => ({ provider: 'deepseek', id }));
+    let down = false;
+    t.mock.method(globalThis, 'fetch', async () => down
+      ? new Response(null, { status: 503 })
+      : Response.json({ models: [...pilotPreviewModels, ...free] }));
+    const guest = async () => (await quiet(() => guestPilotDirectory(''))).runtimes[0].agents[0];
+    const signed = async () => (await quiet(() => pilotPickerDirectory(normalizeModelList(free), '', 'signed-in'))).runtimes[0].agents[0];
+    const warm = await guest();
+    assert.ok(warm.previewModels?.length);
+    down = true;
+    now += 30 * 60_000 - 1;
+    assert.deepEqual((await guest()).previewModels, warm.previewModels);
+    assert.deepEqual((await signed()).previewModels, warm.previewModels);
+    now++;
+    const stale = await guest();
+    assert.equal(stale.previewModels, undefined);
+    assert.equal((await signed()).previewModels, undefined);
+    assert.deepEqual(stale.models.map(m => m.id), free.map(m => m.provider + '/' + m.id));
+    assert.equal(stale.models[0].default, true);
+  });
+
+  it('excludes non-text Free output from guest choices and never fills missing grants', async t => {
+    setupPickerCatalog(t);
+    const first = { provider: 'deepseek', id: 'deepseek-v4.1-flash', default: true };
+    const second = { provider: 'deepseek', id: 'deepseek-v4.1-flash-1214' };
+    const models = [{ ...first, outputModalities: ['image'] }, second];
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ models }));
+    const guest = (await guestPilotDirectory('')).runtimes[0].agents[0];
+    assert.deepEqual(guest.models.map(m => m.id), ['deepseek/' + second.id]);
+    assert.equal(guest.models[0].default, true);
+    const signed = (await pilotPickerDirectory(normalizeModelList([first]), '', 'signed-in')).runtimes[0].agents[0];
+    assert.deepEqual(signed.models.map(m => m.id), ['deepseek/' + first.id]);
+  });
+
+  it('never includes a signed-in grant in previewModels', async t => {
+    setupPickerCatalog(t);
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ models: pilotPreviewModels }));
+    const [granted, ...locked] = pilotPreviewModels;
+    const agent = (await pilotPickerDirectory(normalizeModelList([granted]), '', 'signed-in')).runtimes[0].agents[0];
+    assert.deepEqual(agent.models.map(m => m.id), [granted.provider + '/' + granted.id]);
+    assert.deepEqual(agent.previewModels?.map(({ provider, id }) => [provider, id]), locked.map(m => [m.provider, m.id]));
+  });
+
   it('keeps all reviewed guest rows after Free login and only adds unlisted grants', async t => {
     setupPickerCatalog(t);
     const free = ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-1214'].map(id => ({ provider: 'deepseek', id }));

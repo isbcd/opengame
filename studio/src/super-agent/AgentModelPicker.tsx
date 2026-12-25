@@ -202,7 +202,7 @@ export function AgentModelPicker({
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloud = activeRuntime?.id === PILOT_RUNTIME_ID || !externalAgentSetup;
   const route = useV2RouteContext({ page: 'chat', studio: studioId });
-  const locked = activeRuntime?.id === PILOT_RUNTIME_ID ? chatModelPreviews(activeAgent, Boolean(onGuestPick)) : [];
+  const locked = activeRuntime?.id === PILOT_RUNTIME_ID ? chatModelPreviews(activeAgent) : [];
   const trackGate = (entryId: string) => {
     trackV2ElementClicked({
       page: route.page, scene: route.scene, area: 'entitlement_gate',
@@ -268,6 +268,8 @@ export function AgentModelPicker({
     model: AgentModel | null,
     options?: { closeWhenNoReasoning?: boolean },
   ) => {
+    const preview = locked.find(row => row.id === model?.id);
+    if (preview) return openGate(preview.minPlan);
     if (onGuestPick && cloud) {
       const entryId = newCampaignEntryId(); trackV2ElementClicked({ page: route.page, scene: route.scene, area: 'entitlement_gate', element: 'sign_in', hook_id: 'model_switcher_gate', entry_id: entryId }, { studio: studioId });
       onOpenChange(false); return onGuestPick(entryId);
@@ -653,7 +655,7 @@ export function AgentModelPicker({
             ) : activeRailChoice ? (() => {
               const choice = activeRailChoice;
               const allModels = choice.ready ? (choice.agent?.models ?? []) : [];
-              const available = onGuestPick ? allModels.filter(m => !locked.some(row => row.id === m.id)) : allModels;
+              const available = locked.length ? allModels.filter(m => !locked.some(row => row.id === m.id)) : allModels;
               const filteredModels = query ? available.filter(model => matchesChatModel(model, query)) : available;
               const isBookmarked = (model: AgentModel) => favoriteSet.has(favoriteKey(choice.id, model.id));
               const pinned = cloud && !query ? filteredModels.filter(isBookmarked) : [];
