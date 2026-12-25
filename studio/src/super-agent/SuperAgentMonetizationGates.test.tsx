@@ -9,6 +9,11 @@ import { I18nProvider } from '../i18n/I18n';
 import { WebPublishPopover } from '../components/WebPublishPopover';
 import { FirstExportUpsellBar, resetFirstExportUpsellDismissal } from '../motion/monetization/FirstExportUpsellBar';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
+import { normalizeStudio } from '../../../tracking/v2/contract.ts';
+import { WebPublishUpsellSection } from '../components/WebPublishUpsellSection';
+import { FailureCardGateButton } from '../motion/monetization/FailureCardGateButton';
+import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../motion/trackingV2';
 import {
   handleMediaStepGateError,
   handleScenarioRetryGateError,
@@ -679,6 +684,159 @@ describe('Super Agent P0 monetization gates', () => {
       expect(card?.textContent).toContain('Free 用户的分享链接默认公开至社区；升级 Go+ 可设为仅链接可见，方便私密预览。');
     } finally {
       fetchMock.mockRestore();
+    }
+  });
+
+  it('normalizes ads/marketing/sound/audio to motion and image to design in shared normalizeStudio', () => {
+    expect(normalizeStudio('ads')).toBe('motion');
+    expect(normalizeStudio('marketing')).toBe('motion');
+    expect(normalizeStudio('sound')).toBe('motion');
+    expect(normalizeStudio('audio')).toBe('motion');
+    expect(normalizeStudio('image')).toBe('design');
+  });
+
+  it('emits v2 element_viewed + element_clicked for FailureCardGateButton, composer model/resolution gates, and WebPublishUpsellSection', async () => {
+    const sent: Array<{ event_name: string; studio: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input, init?: RequestInit) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { events?: typeof sent };
+        if (Array.isArray(parsed.events)) sent.push(...parsed.events);
+        return Response.json({ ok: true });
+      }),
+    );
+    configureTrackingV2(
+      buildBrowserTrackingRuntimeConfig({
+        protocol: 'v2',
+        env: 'test',
+        surface: 'cloud_web',
+        posthogEnabled: true,
+        allowlistEnabled: true,
+        appVersion: '2.0.0',
+        appCommit: '1234567',
+        testRunId: '55555555-5555-4555-8555-555555555555',
+      }),
+    );
+
+    try {
+      // 1. FailureCardGateButton v2 view + click with paired entry_id and normalized studio ('ads' -> 'motion').
+      const failedJob = {
+        id: 'job-v2-402',
+        state: 'failed' as const,
+        modality: 'image' as const,
+        prompt: 'hero',
+        model: SAMPLE_IMAGE_MODELS[0]!,
+        parameters: {},
+        requestHash: 'h1',
+        createdAt: 1,
+        updatedAt: 2,
+        phase: 'failed',
+        error: '402 Insufficient credits',
+        errorCode: 'insufficient_balance',
+        assets: [],
+      };
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FailureCardGateButton job={failedJob} studioId="ads" />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-monetization-gate="balance"]')!.click());
+      await flushTrackingV2();
+
+      const fcView = sent.find(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'insufficient_balance_gate');
+      const fcClick = sent.find(e => e.event_name === 'element_clicked' && e.properties.hook_id === 'insufficient_balance_gate');
+      expect(fcView).toMatchObject({ studio: 'motion', properties: { area: 'entitlement_gate', element: 'gate' } });
+      expect(fcClick).toMatchObject({ studio: 'motion', properties: { area: 'entitlement_gate', element: 'recharge', entry_id: fcView?.properties.entry_id } });
+      expect(getMonetizationGateSnapshot()?.entryId).toBe(fcView?.properties.entry_id);
+
+      // 2. ModeComposerTopBar locked model + locked resolution v2 view & click (paired hook_id + entry_id).
+      sent.length = 0;
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ModeComposerTopBar
+              modeId="image"
+              options={DEFAULT_MODE_COMPOSER_OPTIONS}
+              onChange={vi.fn()}
+              onOpenResourcePicker={vi.fn()}
+              onOpenModelSettings={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      const modelTrigger = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')].find(
+        btn => btn.textContent?.includes('Nano Banana 2'),
+      )!;
+      await act(async () => modelTrigger.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('.om-sa-mode-model-row[data-locked="true"]')!.click());
+
+      const paramsTrigger = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')].find(
+        btn => btn.textContent?.includes('1K') || btn.textContent?.includes('Parameters'),
+      )!;
+      await act(async () => paramsTrigger.click());
+      const locked4k = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-resolution-list [role="option"][data-locked="true"], .om-sa-popover-pill[data-locked="true"]')].find(
+        btn => btn.textContent?.includes('4K'),
+      )!;
+      await act(async () => locked4k.click());
+      await flushTrackingV2();
+
+      const modelView = sent.find(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'model_switcher_gate');
+      const modelClick = sent.find(e => e.event_name === 'element_clicked' && e.properties.hook_id === 'model_switcher_gate');
+      expect(modelView).toMatchObject({ studio: 'design', properties: { area: 'composer', element: 'upgrade' } });
+      expect(modelClick).toMatchObject({ studio: 'design', properties: { area: 'composer', element: 'upgrade', entry_id: modelView?.properties.entry_id } });
+
+      const resView = sent.find(e => e.event_name === 'element_viewed' && e.properties.hook_id === 'plan_tier_gate');
+      const resClick = sent.find(e => e.event_name === 'element_clicked' && e.properties.hook_id === 'plan_tier_gate');
+      expect(resView).toMatchObject({ studio: 'design', properties: { area: 'composer', element: 'upgrade' } });
+      expect(resClick).toMatchObject({ studio: 'design', properties: { area: 'composer', element: 'upgrade', option_value: '4k', entry_id: resView?.properties.entry_id } });
+      expect(getMonetizationGateSnapshot()?.entryId).toBe(resView?.properties.entry_id);
+
+      // 3. WebPublishUpsellSection sets nav_target: 'pricing' and keeps entry_id stable under v2.
+      sent.length = 0;
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <WebPublishUpsellSection
+              open
+              signedIn
+              account={{ state: 'signed-in', plan: 'free', billingUnavailable: false } as never}
+              targetKind="design"
+              isPublished={false}
+              publishStudio="design"
+              publishWorkType="design"
+              validWorkId="proj-v2-1"
+            />
+          </I18nProvider>,
+        );
+      });
+      const link = container.querySelector<HTMLAnchorElement>('.om-web-publish-unlisted-link')!;
+      link.addEventListener('click', event => event.preventDefault());
+      const hrefBefore = link.href;
+      await act(async () => link.click());
+      await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+      await flushTrackingV2();
+
+      expect(new URL(link.href).searchParams.get('entry_id')).toBe(
+        new URL(hrefBefore).searchParams.get('entry_id'),
+      );
+      const pubView = sent.find(e => e.event_name === 'element_viewed' && e.properties.area === 'publish_popover');
+      const pubClick = sent.find(e => e.event_name === 'element_clicked' && e.properties.area === 'publish_popover');
+      expect(pubClick).toMatchObject({
+        studio: 'design',
+        properties: {
+          area: 'publish_popover',
+          element: 'upgrade',
+          nav_target: 'pricing',
+          hook_id: 'plan_tier_gate',
+          entry_id: pubView?.properties.entry_id,
+          work_id: 'proj-v2-1',
+        },
+      });
+    } finally {
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
     }
   });
 });

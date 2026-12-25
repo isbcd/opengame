@@ -14,17 +14,21 @@ import {
   startDirectGuestSignIn,
 } from './directEntitlementHandoff';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
+import { templateTrackingIds } from './entitlementAttribution';
 import type {
   EntitlementAttributionContext,
   EntitlementHookId,
   EntitlementModalMode,
 } from './entitlementModalBus';
+import { trackV2ElementClicked } from './trackingV2';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 
 export interface EntitlementPromoModalProps {
   open: boolean;
   mode: EntitlementModalMode;
   hookId: EntitlementHookId;
   entryId?: string;
+  signInClickTracked?: boolean;
   attribution?: EntitlementAttributionContext;
   returnTo?: string;
   preferPopup?: boolean;
@@ -53,6 +57,7 @@ function DirectEntitlementHandoff({
   mode,
   hookId,
   entryId: initialEntryId,
+  signInClickTracked = false,
   attribution,
   returnTo,
   preferPopup = false,
@@ -97,7 +102,7 @@ function DirectEntitlementHandoff({
     onClose();
   };
 
-  const runDirectSignIn = (fromEffect: boolean) => {
+  const runDirectSignIn = (fromEffect: boolean, isRetry = false) => {
     dismissFailureToast();
     setFailed(false);
     activePopupAbortRef.current?.abort();
@@ -107,6 +112,7 @@ function DirectEntitlementHandoff({
     const handle = startDirectGuestSignIn({
       hookId,
       entryId,
+      signInClickTracked: isRetry ? false : signInClickTracked,
       attribution,
       returnTo,
       preferPopup,
@@ -152,7 +158,7 @@ function DirectEntitlementHandoff({
             key: `retry-signin-${seq}`,
             onClick: () => {
               if (!mountedRef.current || activeAttemptSeqRef.current !== seq) return;
-              runDirectSignIn(false);
+              runDirectSignIn(false, true);
             },
           },
         );
@@ -183,11 +189,29 @@ function DirectEntitlementHandoff({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const emitDismissClickRef = useRef<(method: 'close_button' | 'escape_key') => void>(() => {});
+  emitDismissClickRef.current = (method: 'close_button' | 'escape_key') => {
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        option_value: method,
+        hook_id: normalizeHookId(hookId),
+        entry_id: entryId,
+        ...templateTrackingIds(attribution),
+      },
+      { studio: attribution?.studioId ?? routeCtx.studio },
+    );
+  };
+
   useEffect(() => {
     if (!redirecting && !failed) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
+      emitDismissClickRef.current('escape_key');
       cancelAndClose();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -239,7 +263,14 @@ function DirectEntitlementHandoff({
   return (
     <>
       <StudioToastViewport toasts={toast.toasts} dismissToast={handleDismissToast} />
-      {redirecting && <DirectSignInOverlay onCancel={cancelAndClose} />}
+      {redirecting && (
+        <DirectSignInOverlay
+          onCancel={() => {
+            emitDismissClickRef.current('close_button');
+            cancelAndClose();
+          }}
+        />
+      )}
     </>
   );
 }

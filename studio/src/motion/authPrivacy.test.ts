@@ -28,7 +28,12 @@ function clientTransport(source: string) {
         node.argumentExpression.text === 'XMLHttpRequest') xhr = true;
     if (ts.isCallExpression(node)) {
       const target = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
-      if (ts.isIdentifier(target) && ['fetch', 'fetcher', 'browserRequest'].includes(target.text)) fetch = true;
+      if (
+        (ts.isIdentifier(target) && ['fetch', 'fetcher', 'browserRequest'].includes(target.text))
+        || node.arguments.some(arg => ts.isIdentifier(arg) && arg.text === 'fetch')
+      ) {
+        fetch = true;
+      }
     }
     ts.forEachChild(node, visit);
   }
@@ -44,7 +49,7 @@ it('distinguishes transport syntax from comments and text', () => {
 });
 
 it('keeps sign-in, registration, verification and session clients on the protected fetch transport', () => {
-  const clients = ['EmbeddedLoginModal.tsx', 'oneTapAccountCheck.ts', 'googleOneTap.tsx', 'upgradeIntent.ts', '../api/amrSession.ts', 'gatewayClient.ts', 'diagnosticRequests.ts'];
+  const clients = ['EmbeddedLoginModal.tsx', 'AccountSettings.tsx', 'hostedSignout.ts', 'oneTapAccountCheck.ts', 'googleOneTap.tsx', 'upgradeIntent.ts', '../api/amrSession.ts', 'gatewayClient.ts', 'diagnosticRequests.ts'];
   const path = (name: string) => fileURLToPath(new URL(name, import.meta.url));
   // Include optional sign-in clients when those routes are present.
   for (const name of ['../api/directEmail.ts', '../api/hostedPopup.ts']) {

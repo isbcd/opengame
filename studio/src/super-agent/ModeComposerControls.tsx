@@ -1310,8 +1310,8 @@ export function ModeComposerTopBar({
   }, [catalog, onCatalogModelsChange, onCatalogChange]);
 
   const providers = catalog?.status.providers ?? [];
-  const { modelTierFor, interceptModelSelect, isLockedHighResForModel, handleLockedResolutionClick } =
-    useComposerMonetizationGates({ modeId, providers, openMenu, setOpenMenu });
+  const { modelTierFor, interceptModelSelect, resolutionGateProps } =
+    useComposerMonetizationGates({ modeId, providers, models: catalog?.models, openMenu, setOpenMenu });
 
   const getModelsFor = useMemo(() => {
     const all = catalog?.models ?? [];
@@ -2002,8 +2002,7 @@ export function ModeComposerTopBar({
                     hasInputImage={hasInputImage}
                     openMenu={openMenu}
                     disabled={disabled}
-                    isLockedResolution={isLockedHighResForModel(effectiveImageModel)}
-                    onLockedResolutionClick={handleLockedResolutionClick('image')}
+                    {...resolutionGateProps('image', effectiveImageModel)}
                     onOpenMenuChange={next => setOpenMenu(next)}
                     onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
                   />
@@ -2411,8 +2410,7 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
-              isLockedResolution={isLockedHighResForModel(effectiveImageModel)}
-              onLockedResolutionClick={handleLockedResolutionClick('image')}
+              {...resolutionGateProps('image', effectiveImageModel)}
               onOpenMenuChange={next => setOpenMenu(next)}
               onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
             />
@@ -2941,8 +2939,7 @@ export function ModeComposerTopBar({
               hasInputImage={hasInputImage}
               openMenu={openMenu}
               disabled={disabled}
-              isLockedResolution={isLockedHighResForModel(effectiveVideoModel)}
-              onLockedResolutionClick={handleLockedResolutionClick('video')}
+              {...resolutionGateProps('video', effectiveVideoModel)}
               onOpenMenuChange={next => setOpenMenu(next)}
               onChange={(nextParams, field) => onChange({ videoParams: nextParams }, field ? [`videoParams.${field}`] : [])}
             />
@@ -3118,8 +3115,7 @@ export function ModeComposerTopBar({
           hasInputImage={hasInputImage}
           openMenu={openMenu}
           disabled={disabled}
-          isLockedResolution={isLockedHighResForModel(effectiveImageModel)}
-          onLockedResolutionClick={handleLockedResolutionClick('image')}
+          {...resolutionGateProps('image', effectiveImageModel)}
           onOpenMenuChange={next => setOpenMenu(next)}
           onChange={(nextParams, field) => onChange({ imageParams: nextParams }, field ? [`imageParams.${field}`] : [])}
         />

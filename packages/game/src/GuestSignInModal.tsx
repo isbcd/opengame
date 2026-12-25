@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { StudioToastViewport } from "../../../studio/src/components/StudioToastViewport";
 import { OpenDesignLoadingMark } from "../../../studio/src/components/ui/OpenDesignLoadingMark";
 import { useToast } from "../../../studio/src/hooks/useToast";
-import { trackGuestSignInStart, type ManagedGuestSignIn, type ManagedGuestSignInStatus } from "./GuestSignInLayer";
+import { trackGuestSignInDismiss, trackGuestSignInStart, type ManagedGuestSignIn, type ManagedGuestSignInStatus } from "./GuestSignInLayer";
 import type { ActiveGuestPrompt } from "./host/account/guestPrompt";
 import { useI18n } from "./host/i18n";
 
@@ -58,7 +58,8 @@ export function GuestSignInModal({
     onClose();
   };
 
-  const cancelStandaloneRedirect = async () => {
+  const cancelStandaloneRedirect = async (dismissMethod?: "close_button" | "escape_key") => {
+    if (dismissMethod) trackGuestSignInDismiss(prompt, dismissMethod);
     attemptSeq.current += 1;
     const controller = attempt.current;
     attempt.current = null;
@@ -87,10 +88,10 @@ export function GuestSignInModal({
     );
   };
 
-  const startStandalone = (fromEffect: boolean) => {
+  const startStandalone = (fromEffect: boolean, isRetry = false) => {
     dismissNoticeToast();
     setStandaloneStatus("pending");
-    trackGuestSignInStart(prompt);
+    trackGuestSignInStart(prompt, isRetry);
     attempt.current?.abort();
     const controller = new AbortController();
     attempt.current = controller;
@@ -123,7 +124,7 @@ export function GuestSignInModal({
       setStandaloneStatus(nextStatus);
       showRetryableNotice(nextStatus, `game-signin-retry-${prompt.id}-${seq}`, () => {
         if (!mounted.current || attemptSeq.current !== seq) return;
-        startStandalone(false);
+        startStandalone(false, true);
       });
     });
     inSyncCall = false;
@@ -177,8 +178,9 @@ export function GuestSignInModal({
       if (event.key !== "Escape") return;
       event.preventDefault();
       if (standaloneStatus === "redirecting") {
-        void cancelStandaloneRedirect();
+        void cancelStandaloneRedirect("escape_key");
       } else {
+        trackGuestSignInDismiss(prompt, "escape_key");
         dismissStandalone();
       }
     };
@@ -208,7 +210,7 @@ export function GuestSignInModal({
           <button
             type="button"
             className="om-button"
-            onClick={() => void (managed ? managed.cancelRedirect() : cancelStandaloneRedirect())}
+            onClick={() => void (managed ? managed.cancelRedirect() : cancelStandaloneRedirect("close_button"))}
           >
             {t("Cancel")}
           </button>

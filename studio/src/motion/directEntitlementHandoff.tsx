@@ -85,6 +85,8 @@ export function delegateUpgradeToMonetizationGate(
 export interface DirectGuestSignInParams {
   hookId: EntitlementHookId;
   entryId: string;
+  /** True when the caller already emitted v2 `element_clicked(sign_in)` with the same `entryId`. */
+  signInClickTracked?: boolean;
   attribution?: EntitlementAttributionContext;
   returnTo?: string;
   preferPopup?: boolean;
@@ -118,6 +120,7 @@ export function startDirectGuestSignIn(params: DirectGuestSignInParams): DirectG
   const {
     hookId,
     entryId,
+    signInClickTracked = false,
     attribution,
     returnTo,
     preferPopup = false,
@@ -143,18 +146,20 @@ export function startDirectGuestSignIn(params: DirectGuestSignInParams): DirectG
     entry_id: entryId,
     ...attrFields,
   });
-  trackV2ElementClicked(
-    {
-      page: routeCtx.page,
-      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-      area: 'entitlement_gate',
-      element: 'sign_in',
-      hook_id: normalizeHookId(hookId),
-      entry_id: entryId,
-      ...templateTrackingIds(attribution),
-    },
-    { studio: attribution?.studioId ?? routeCtx.studio },
-  );
+  if (!signInClickTracked) {
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'sign_in',
+        hook_id: normalizeHookId(hookId),
+        entry_id: entryId,
+        ...templateTrackingIds(attribution),
+      },
+      { studio: attribution?.studioId ?? routeCtx.studio },
+    );
+  }
 
   const controller = new AbortController();
   const redirectForSignIn = (url: string, invokedFromEffect: boolean) => {

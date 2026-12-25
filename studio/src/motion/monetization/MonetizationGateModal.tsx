@@ -41,6 +41,7 @@ import {
   type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
+import { adsBalanceDescription, adsPlanDescription, gateBundlePerk, gateHighResPerk, gateYearEndPromoCopy, isMarketingStudioGate } from './monetizationGateCopy';
 import { describePlanGate, resolvePlanGateTier, type GatePresentation, type PlanGateTier } from './planGatePresentation';
 import './monetizationGate.css';
 import { RiCheckLine, RiCheckboxCircleFill, RiCloseLine, RiErrorWarningLine, RiFlashlightFill, RiInformationLine, RiLoader4Line, RiRefreshLine } from 'open-design-ui/icons';
@@ -117,8 +118,12 @@ function describeGatePresentation(
   planTier?: PlanGateTier,
 ): GatePresentation {
   switch (gate.kind) {
-    case 'plan':
-      return describePlanGate(planTier, t);
+    case 'plan': {
+      const base = describePlanGate(planTier, t);
+      return isMarketingStudioGate(gate.studioId) && planTier === 'plus'
+        ? { ...base, description: adsPlanDescription(t) }
+        : base;
+    }
     case 'balance': {
       const isPastDue = gate.reason === 'billing_past_due';
       return {
@@ -126,9 +131,11 @@ function describeGatePresentation(
         icon: isPastDue ? 'lock-line' : 'flashlight-line',
         badge: t('OpenGame Credits'),
         title: isPastDue ? t('Billing needs attention') : t('Credits required to continue'),
-        description: isPastDue
-          ? t('Your OpenDesign billing needs attention before continuing hosted AI generation.')
-          : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep creating across all studios.'),
+        description: isMarketingStudioGate(gate.studioId)
+          ? adsBalanceDescription(t, { isPastDue })
+          : isPastDue
+            ? t('Your OpenDesign billing needs attention before continuing hosted AI generation.')
+            : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep creating across all studios.'),
         perksTitle: t('Included with OpenDesign Plus & above'),
         ctaLabel: t('Top up or upgrade'),
       };
@@ -603,7 +610,9 @@ export function MonetizationGateModal() {
   } else if (isMediaTopUp) {
     description = undefined;
   } else if (isUltraTopUpOnly) {
-    description = t('Your available credits or weekly quota are depleted. Add credits to keep creating across all studios.');
+    description = isMarketingStudioGate(gate.studioId)
+      ? adsBalanceDescription(t, { topUpOnly: true })
+      : t('Your available credits or weekly quota are depleted. Add credits to keep creating across all studios.');
   }
 
   function handleDismiss(method: 'close_button' | 'backdrop' | 'escape_key' = 'close_button') {
@@ -749,53 +758,30 @@ export function MonetizationGateModal() {
             t('10 flagships unlimited up to 365 days across studios'),
             t('Annual Pro, Max & Ultra up to 60% off'),
           ]
-        : [
-            t('Unlock 4K / 8K images, video, 3D & audio across all studios'),
-            t('Higher weekly quota and parallel builds with zero API key setup'),
-          ]
+        : [gateHighResPerk(gate, t), t('Higher weekly quota and parallel builds with zero API key setup')]
       : isMax
         ? [
             t('8K output & up to 100 parallel builds on priority queue'),
             t('Up to $8,000/mo quota pool & 365-day unlimited flagship models'),
-            campaign
-              ? t('Go Ultra 60% off · from $200/mo')
-              : t('Highest priority cloud builds with zero API key setup'),
+            campaign ? t('Go Ultra 60% off · from $200/mo') : t('Highest priority cloud builds with zero API key setup'),
           ]
         : isPro
           ? [
               t('8K output, higher monthly quota pool & more parallel builds'),
               t('10 flagships unlimited up to 365 days across studios'),
-              campaign
-                ? t('Annual Max & Ultra up to 60% off')
-                : t('Priority cloud queue with zero API key setup'),
+              campaign ? t('Annual Max & Ultra up to 60% off') : t('Priority cloud queue with zero API key setup'),
             ]
           : isGoOrPlus
             ? [
-                isBalance
-                  ? t('10 flagships 0-credit unlimited up to 365 days')
-                  : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
-                t('Unlock 4K / 8K images, video, 3D & audio across all studios'),
-                campaign
-                  ? t('Annual Pro, Max & Ultra up to 60% off')
-                  : t('Higher weekly quota and parallel builds with zero API key setup'),
+                isBalance ? t('10 flagships 0-credit unlimited up to 365 days') : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
+                gateHighResPerk(gate, t),
+                campaign ? t('Annual Pro, Max & Ultra up to 60% off') : t('Higher weekly quota and parallel builds with zero API key setup'),
               ]
             : campaign
               ? isBalance
-                ? [
-                    t('10 flagships 0-credit unlimited up to 365 days'),
-                    t('Flagship image, video, audio & coding models in one plan'),
-                    t('Go from $7/mo · Pro, Max & Ultra up to 60% off'),
-                  ]
-                : [
-                    t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
-                    t('10 flagships unlimited up to 365 days across studios'),
-                    t('Annual Pro, Max & Ultra up to 60% off'),
-                  ]
-              : [
-                  t('All-in-one image, video, audio & 3D creation across studios'),
-                  t('Higher weekly quota and parallel builds with zero API key setup'),
-                  t('Unlisted share links and faster cloud publishing'),
-                ];
+                ? [t('10 flagships 0-credit unlimited up to 365 days'), gateBundlePerk(gate, true, t), t('Go from $7/mo · Pro, Max & Ultra up to 60% off')]
+                : [t('Higher parallel builds & priority queue (up to 100 on Ultra)'), t('10 flagships unlimited up to 365 days across studios'), t('Annual Pro, Max & Ultra up to 60% off')]
+              : [gateBundlePerk(gate, false, t), t('Higher weekly quota and parallel builds with zero API key setup'), t('Unlisted share links and faster cloud publishing')];
 
   const perksTitle = isResolution
     ? resolutionTargetTier === 'ultra'
@@ -951,11 +937,7 @@ export function MonetizationGateModal() {
               <div className="om-mg-promo" data-testid="monetization-gate-promo">
                 <span className="om-mg-promo-copy">
                   <RiFlashlightFill size={13} className="om-mg-promo-icon" />
-                  <span>
-                    {isMax
-                      ? t('Year-End 60% off · Ultra from $200/mo')
-                      : t('Year-End 60% off · 10 flagship models up to 365 days unlimited')}
-                  </span>
+                  <span>{gateYearEndPromoCopy(gate, isMax, t)}</span>
                 </span>
                 <span className="om-mg-promo-badge" lang="en">-60%</span>
               </div>
