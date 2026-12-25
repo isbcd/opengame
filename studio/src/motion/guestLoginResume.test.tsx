@@ -18,7 +18,7 @@ import { applyDraftCarry } from '../utils/draftCarry';
 import { legacyDraftHandoff } from '../../tests/legacyDraftTestHarness';
 import { clearActiveTemplateAttribution, readActiveTemplateAttribution, syncTemplateAttributionForProject } from './entitlementAttribution';
 import { MotionApp } from './MotionApp';
-import { setPrivateSwrIdentity } from './swrCache';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 
 vi.mock('./MotionProjectEditor', () => ({ preloadMotionProjectEditor: vi.fn() }));
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: { projectId: string } }) => <div data-viewer-project={artifact.projectId} /> }));
@@ -570,12 +570,13 @@ it.each(['Dismiss', 'Continue', 'switch account'])('protects the Home brief on p
   const offer = modal.mock.calls.at(-1)![0].onOfferContinue!;
   const api = stubSignedInApi();
   setCloudAuthHint('authenticated');
-  await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+  await act(async () => dispatchPrivateAccountChanged(false));
   await settle();
   await act(async () => { await offer(); });
   await settle();
   const banner = () => host.querySelector('[data-kind="pending_draft"]');
   expect(banner()).toBeTruthy();
+  expect(readAuthPendingDraft()).toMatchObject({ action: 'create_brief', instruction: prompt });
   expect(projectPosts(api.calls)).toEqual([]);
   if (choice === 'switch account') {
     act(() => { setPrivateSwrIdentity({ userId: 'user-2', workspaceId: 'ws-2' }); });

@@ -483,19 +483,19 @@ export function useWorkspace(
     const isCurrentOpening = route.prepared?.isCurrentOpening;
     const epoch = getPrivateCacheEpoch();
     const ownsDraft = () => {
-      if (!prepared || epoch !== getPrivateCacheEpoch()) return false;
+      if (!prepared) return false;
       if (isCurrentOpening) return isCurrentOpening();
       const stored = readAuthPendingDraft();
       return stored?.action === prepared.action && stored.projectId === prepared.projectId && stored.idempotencyKey === prepared.idempotencyKey;
     };
     const confirmPreparedOpen = (projectId?: string | null) =>
-      !prepared || (ownsDraft() && projectId === prepared.projectId);
+      !prepared || (ownsDraft() && epoch === getPrivateCacheEpoch() && projectId === prepared.projectId);
     try {
       await waitForSaves();
       if (prepared) {
         // The cached catalog may belong to the account that created the bookmark.
         const catalog = await motionApi<ProjectCatalog>('/projects', { cache: 'no-store' });
-        if (!ownsDraft() || !hasProjectCatalog(catalog)) return false;
+        if (!ownsDraft() || !hasProjectCatalog(catalog) || epoch !== getPrivateCacheEpoch()) return false;
         if (!catalog.projects.some(item => item.id === prepared.projectId && !item.trashedAt)) {
           if (!isCurrentOpening) clearAuthPendingDraft();
           return false;
@@ -528,7 +528,7 @@ export function useWorkspace(
       }
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
       if (effectiveProjectId && current.projectId !== effectiveProjectId) throw new Error('当前项目已切换，请刷新后重试。');
-      if (prepared && !ownsDraft()) return false;
+      if (prepared && (!ownsDraft() || epoch !== getPrivateCacheEpoch())) return false;
       const next = await request<WorkspaceStatus>(path, {
         method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }),
       });
