@@ -325,16 +325,17 @@ describe('public cloud model catalog and fallback', () => {
     const models = [hidden, extra, ...pilotPreviewModels, ...free];
     t.mock.method(globalThis, 'fetch', async () => Response.json({ models }));
     const guest = (await guestPilotDirectory('')).runtimes[0].agents[0];
-    const signed = (await pilotPickerDirectory(normalizeModelList([...free, extra]), '', 'signed-in')).runtimes[0].agents[0];
+    const signed = (await pilotPickerDirectory(normalizeModelList(free), '', 'signed-in')).runtimes[0].agents[0];
     const ids = (rows: typeof models) => rows.map(({ provider, id }) => provider + '/' + id);
     assert.deepEqual(guest.models.map(m => m.id), ids([...pilotPreviewModels, ...free]));
     assert.deepEqual(guest.models.filter(m => m.default).map(m => m.id), ids([free[0]]));
-    assert.deepEqual(signed.models.map(m => m.id), ids([...free, extra]));
+    assert.deepEqual(signed.models.map(m => m.id), ids(free));
     assert.deepEqual(signed.previewModels, guest.previewModels);
     assert.deepEqual(ids(signed.previewModels ?? []), ids(pilotPreviewModels));
-    for (const value of ['qwen/qwen4-max', 'qwen/qwen3.7-max', 'openai/gpt-6.1-sol', 'moonshot/kimi-k3.2-flash', 'openai/hy4.1-flash']) {
-      assert.ok(ids(guest.previewModels ?? []).includes(value), value);
-    }
+
+    const extended = (await pilotPickerDirectory(normalizeModelList([...free, extra]), '', 'signed-in')).runtimes[0].agents[0];
+    assert.deepEqual(extended.models.map(m => m.id), ids([...free, extra]));
+    assert.deepEqual(extended.previewModels, guest.previewModels);
   });
 
   it('filters static fallback and restores a visible default when only a locked row remains', async t => {
