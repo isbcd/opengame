@@ -1,9 +1,9 @@
+import { resourcesCacheKey, type WorkspaceResourceQuery } from './workspaceResourceQuery';
 import { draftOwnerHeaders } from '../utils/loginResume';
 import type { LoginSubmission } from './guestAgentSend';
 import type { BrowserScreenshotResult } from '../../../shared/browser';
 import type { PreviewKind } from '../../../shared/game-asset-preview';
 import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
-import type { Modality } from '../../../shared/gateway';
 import { DEFAULT_SUPER_AGENT_PREFERENCES, SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 import type {
   SuperAgentArtifact,
@@ -78,26 +78,6 @@ let inflightChatList: Promise<{ conversations: SuperAgentChatSummary[]; external
 
 const resourcesCache = new Map<string, { value: SuperAgentResourceCatalog; expiresAt: number }>();
 const inflightResources = new Map<string, Promise<SuperAgentResourceCatalog>>();
-
-type WorkspaceResourceQuery = {
-  kind?: string;
-  query?: string;
-  limit?: number;
-  locale?: string;
-  modality?: Modality;
-  offset?: number;
-};
-
-function resourcesCacheKey(params: WorkspaceResourceQuery = {}): string {
-  return JSON.stringify([
-    params.kind && params.kind !== 'all' ? params.kind : 'all',
-    params.query?.trim() ?? '',
-    params.limit ?? null,
-    params.locale?.trim() ?? '',
-    params.modality ?? null,
-    params.offset ?? 0,
-  ]);
-}
 
 function invalidateChatListCache(): void {
   listCacheGeneration++;

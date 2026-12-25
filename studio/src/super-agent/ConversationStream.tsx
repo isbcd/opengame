@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import { useGameDraftGuard, useGameDraftReady, useGameSessionRetry } from '../gameHostBoundary/availability';
 import { gameFetch } from '../gameHostBoundary/api';
 import { getGameRoot } from '../gameHostBoundary/chrome';
-import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
+import { captureStorageScope } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -166,57 +166,13 @@ import {
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { hostedPopupApi } from '../utils/hostedPopup';
-import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
-import { claimAgentReturn, issueAgentReturn, type LoginSubmission } from './guestAgentSend';
-import { cancelledLoginReturn, confirmedOwner, logoutRevision, ownsDraft, ownsSend, redirectOwner, type DraftOwner, type SendOwner } from '../utils/loginResume';
+import { ownsSend } from '../utils/loginResume';
+import type { LoginSubmission } from './guestAgentSend';
+import { agentTtl, readAgentDraft, retireAgentBackup, useGuestAgentLogin } from './useGuestAgentLogin';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { useAccountSummary } from '../motion/AccountSettings';
-import { startAccountLogin } from '../motion/accountLogin';
-import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
-import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
-import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
+import { matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
-
-// A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
-const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
-type GuestSendDraft = {
-  sendTicket?: string;
-  owner?: DraftOwner;
-  revision?: string | null;
-  reviewOwner?: boolean;
-  text: string;
-  example: boolean;
-  gameTemplate: GameCard | null;
-  projectStarterId?: string;
-  motionGallery?: MotionGallerySelection;
-  modeId?: SuperAgentCreationModeId | null;
-  modeOptions?: ModeComposerOptions;
-  appliedMoneyDefaultPortrait?: boolean;
-  returnTo?: string;
-  savedAt?: number;
-};
-
-const agentTtl = 10 * 60_000;
-function storeAgentDraft(draft: GuestSendDraft) {
-  try {
-    const value = JSON.stringify(draft);
-    writeStorage('session', GUEST_SEND_DRAFT_KEY, value);
-    return readStorage('session', GUEST_SEND_DRAFT_KEY) === value;
-  } catch {
-    console.warn('[auth] Could not save the Agent draft for sign-in.');
-    return false;
-  }
-}
-
-function retireAgentBackup(text: string) {
-  try {
-    const saved = JSON.parse(readStorage('session', GUEST_SEND_DRAFT_KEY) ?? 'null');
-    if (saved?.owner && saved.text === text && ownsDraft(saved.owner)) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-  } catch {
-    console.warn('[auth] Could not remove the saved Agent draft.');
-  }
-}
 
 const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio', 'media'] satisfies SuperAgentCreationModeId[])
   .map(findSuperAgentMode)
@@ -1369,10 +1325,6 @@ export function ConversationStream({
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
   const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
-  const [startingSignIn, setStartingSignIn] = useState(false);
-  const [pendingSend, setPendingSend] = useState<{
-    owner: SendOwner; identity: string; returnTo: string; requestId: string; resources: string; savedAt: number;
-  } | null>(null);
   const resourceIdentity = useMemo(() => JSON.stringify([
     attachments.map(resourceKey), inlineMentions.map(resourceKey), localMotionFiles.map(file => [file.name, file.size, file.lastModified]),
   ]), [attachments, inlineMentions, localMotionFiles]);
@@ -1382,33 +1334,10 @@ export function ConversationStream({
     uploadBatchItemsRef.current.some(item => item.status !== 'uploaded');
   const sendVersion = useRef(0);
   const notifyUnsent = (message: string) => onNotify ? onNotify(message, 'error') : onError(message);
-  const guestSignInIntentRef = useRef<string | null>(null);
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, starterTemplate?.id, cloneUrl]);
-  const guestDraftIdentityRef = useRef(guestDraftIdentity);
-  guestDraftIdentityRef.current = guestDraftIdentity;
   const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
-  async function startSignInToSend(pickerEntryId?: string) {
-    const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
-    const entryId = pickerEntryId ?? newTrackingId();
-    const studioId = pickerEntryId ? pickerStudioId : activeMode?.id === 'game' ? 'game' : undefined;
-    const mediaDraft = activeMode?.id === 'image' || activeMode?.id === 'audio'
-      || activeMode?.id === 'motion' || activeMode?.id === 'media'
-      || (activeMode?.id === 'design' && modeOptions.designFormat === 'image');
-    if (!pickerEntryId) {
-      sendMotionReport('ui_click', {
-        page_name: 'creative_studio',
-        area: studioId ? 'game_composer' : 'asset_create',
-        element: 'sign_in',
-        hook_id: hookId,
-        entry_id: entryId,
-        ...(studioId ? { studio_id: studioId } : {}),
-      });
-      trackV2ElementClicked({
-        page: routeCtx.page, ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
-      }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
-    }
-    const draft = {
+  const { startingSignIn, startSignInToSend, pendingSend, setPendingSend, resumeAgentReturn } = useGuestAgentLogin({
+    getDraft: () => ({
       text,
       example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
       gameTemplate,
@@ -1417,85 +1346,12 @@ export function ConversationStream({
       modeId: activeMode?.id ?? null,
       ...(activeMode || gameTemplate ? { modeOptions } : {}),
       ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
-      returnTo: currentReturnToPath(),
-      savedAt: Date.now(),
-    } satisfies GuestSendDraft;
-    const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate || draft.projectStarterId || cloneUrl);
-    const serializedDraft = JSON.stringify(draft);
-    const storageFailed = () => {
-      notifyUnsent(t('Could not save your draft. Keep this page open and try again.'));
-      return false as const;
-    };
-    const saveRedirectDraft = () => {
-      try {
-        if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
-      } catch { /* storage unavailable: sign in without keeping the draft */ }
-    };
-    if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
-      guestSignInIntentRef.current = entryId;
-      const isCurrentDraft = () => mountedRef.current && activeRef.current
-        && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
-      const agentSend = hostedPopupApi && !pickerEntryId && isHomeComposer && !gameTemplate && text.trim();
-      const initialOwner = getPrivateSwrIdentity();
-      openEntitlementModal({
-        mode: 'guest',
-        hookId,
-        entryId,
-        ...(pickerEntryId ? { signInClickTracked: true, preferPopup: true } : mediaDraft ? { preferPopup: true } : {}),
-        returnTo: currentReturnToPath(),
-        ...(studioId ? { attribution: { studioId } } : {}),
-        onAgentLogin: agentSend ? account => {
-          if (!isCurrentDraft() || !matchesAuthReturnPath(draft.returnTo)) return false;
-          guestSignInIntentRef.current = null;
-          if (incompleteUploads() || uploadState.current.resourceIdentity !== resourceIdentity ||
-              (typeof account === 'string' && (attachments.length || inlineMentions.length || localMotionFiles.length))) {
-            notifyUnsent(t('Check your attachments before sending. Your message was not sent.'));
-            return false;
-          }
-          if (typeof account === 'string') {
-            try {
-              const sendTicket = issueAgentReturn();
-              const reviewOwner = account === 'interrupted' || Boolean(initialOwner);
-              if (!storeAgentDraft({ ...draft, reviewOwner, sendTicket, revision: logoutRevision() })) return storageFailed();
-              return sendTicket;
-            } catch { return storageFailed(); }
-          }
-          const owner = confirmedOwner(account);
-          if (!owner || !ownsSend(owner) || (initialOwner && initialOwner !== getPrivateSwrIdentity())) {
-            notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
-            return;
-          }
-          if (!storeAgentDraft({ ...draft, owner })) return storageFailed();
-          if (account.hasBalance === false) {
-            openBalanceGate({ reason: 'insufficient_balance', pageName: 'explore' });
-            return;
-          }
-          setPendingSend({ owner, identity: guestDraftIdentity, returnTo: draft.returnTo, requestId: crypto.randomUUID(),
-            resources: resourceIdentity, savedAt: draft.savedAt });
-        } : undefined,
-        onBeforeAuthRedirect: () => {
-          if (isCurrentDraft()) saveRedirectDraft();
-        },
-        onAuthCancel: () => {
-          if (guestSignInIntentRef.current === entryId) guestSignInIntentRef.current = null;
-          try {
-            if (readStorage('session', GUEST_SEND_DRAFT_KEY) === serializedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-          } catch { /* ignore */ }
-        },
-      });
-      return;
-    }
-    saveRedirectDraft();
-    setStartingSignIn(true);
-    try {
-      await startAccountLogin({ hookId, entryId, ...(studioId ? { studioId } : {}) });
-    } catch {
-      const message = t('Could not update account');
-      if (onNotify) onNotify(message, 'error'); else onError(message);
-    } finally {
-      setStartingSignIn(false);
-    }
-  }
+    }),
+    pickerStudioId,
+    routeCtx, guestDraftIdentity, resourceIdentity, uploadState, incompleteUploads,
+    hasAttachments: Boolean(attachments.length || inlineMentions.length || localMotionFiles.length),
+    mountedRef, activeRef, sendVersion, effectiveScopeKey, isHomeComposer, cloudGuest, notifyUnsent, cloneUrl,
+  });
 
   // Coding turns run without OpenMotion media tools on every engine, so the media hint does not apply.
   const codingConversation = activeMode?.id === 'coding' || chat?.intent === 'coding';
@@ -1708,45 +1564,9 @@ export function ConversationStream({
   const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
   useEffect(() => {
     if (!active || awaitingCloudIdentity || submittingRef.current) return;
-    let saved: GuestSendDraft | null = null;
-    let returnOwner: SendOwner | null = null;
-    try {
-      const raw = readStorage('session', GUEST_SEND_DRAFT_KEY);
-      if (raw === null) return;
-      saved = JSON.parse(raw) as GuestSendDraft;
-      if (!saved || (saved.returnTo && !matchesAuthReturnPath(saved.returnTo))) return;
-      if (typeof saved.text !== 'string') return;
-      if (saved.sendTicket && !saved.owner && !saved.reviewOwner && cloudGuest && cancelledLoginReturn() &&
-          !getPrivateSwrIdentity() && saved.revision === logoutRevision() &&
-          saved.savedAt && Date.now() - saved.savedAt < agentTtl) {
-        // Cancelling back into the originating guest tab restores only the editor.
-        writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-        saved.sendTicket = undefined;
-      } else if (saved.sendTicket || saved.owner || saved.reviewOwner) {
-        // An interrupted exchange cannot transfer a previous user's text to a later login.
-        if (saved.reviewOwner && !saved.owner) {
-          writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-          notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
-          return;
-        }
-        if (saved.sendTicket) returnOwner = redirectOwner(saved.sendTicket, saved.revision);
-        const owner = saved.owner ?? returnOwner;
-        if (owner && !cloudGuest && getCachedCloudDisklessMode() && !liveAccount) return;
-        if (!owner || cloudGuest || !ownsDraft(owner) || !saved.savedAt || Date.now() - saved.savedAt >= agentTtl ||
-            (liveAccount && (liveAccount.userId !== owner.user || liveAccount.activeWorkspace?.id !== owner.workspace))) {
-          writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-          return;
-        }
-        // Replace the send permission with an owner-only backup before editing or awaiting a lock.
-        if (saved.sendTicket && !storeAgentDraft({ ...saved, sendTicket: undefined, owner })) {
-          writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-          returnOwner = null;
-          notifyUnsent(t('Could not save your draft. Keep this page open and try again.'));
-        }
-      } else {
-        writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-      }
-    } catch { return; }
+    const restored = readAgentDraft(cloudGuest, liveAccount, notifyUnsent, t);
+    if (!restored) return;
+    const { saved, returnOwner } = restored;
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
     // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than
     // overwriting it with the plain-text redirect backup.
@@ -1787,31 +1607,7 @@ export function ConversationStream({
       setText(saved.text);
       composerRef.current?.setPlainText(saved.text);
     }
-    if (saved.reviewOwner) {
-      notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
-    } else if (hostedPopupApi && returnOwner && !cloudGuest && isHomeComposer && saved.sendTicket && saved.returnTo && saved.savedAt &&
-        Date.now() - saved.savedAt < 10 * 60_000 && !picked && !saved.modeId) {
-      const { sendTicket, returnTo, savedAt, text: original } = saved;
-      const expected = returnOwner;
-      const version = sendVersion.current;
-      const scope = effectiveScopeKey;
-      const identity = JSON.stringify([scope, original, undefined, undefined, saved.projectStarterId, '']);
-      void claimAgentReturn(sendTicket).then(async claimed => {
-        if (!claimed || version !== sendVersion.current || !ownsSend(expected) || !mountedRef.current || !activeRef.current || !matchesAuthReturnPath(returnTo)) return;
-        const { readHostedAccountSummary } = await import('../motion/AccountSettings');
-        const account = await readHostedAccountSummary(true, true);
-        const owner = confirmedOwner(account);
-        if (!mountedRef.current || !activeRef.current || !matchesAuthReturnPath(returnTo)) return;
-        if (version !== sendVersion.current) return;
-        if (!owner || !ownsSend(expected) || owner.user !== expected.user || owner.workspace !== expected.workspace) {
-          notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
-        } else if (account.hasBalance === false) {
-          openBalanceGate({ reason: 'insufficient_balance', pageName: 'explore' });
-        } else {
-          setPendingSend({ owner: expected, identity, returnTo, requestId: sendTicket, resources: resourceIdentity, savedAt });
-        }
-      }).catch(() => notifyUnsent(t('Could not update account')));
-    }
+    resumeAgentReturn(saved, returnOwner, Boolean(picked));
     const restoredWorkId = picked ? sanitizeV2EntityId(picked.id) : undefined;
     if (!routeCtx.suppressed) {
       trackV2ElementViewed({

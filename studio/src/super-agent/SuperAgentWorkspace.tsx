@@ -1,3 +1,4 @@
+import { modeChatIntent } from './modeChatIntent';
 import { artifactKindFromContentType } from './artifactContentType';
 import { SessionActionsInViewer } from '../contexts/SessionActions';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
@@ -339,15 +340,6 @@ export function resolveInternalArtifactRoute(
     return Boolean(itemPath && itemPath === normalizedTargetPath);
   });
   return directMatch ? { kind: 'artifact', artifactId: directMatch.id } : null;
-}
-
-function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentIntent | undefined {
-  if (mode === 'game') return 'game';
-  if (mode === 'design') return 'design';
-  if (mode === 'research') return 'research';
-  if (mode === 'visualization') return 'visualization';
-  if (mode === 'motion' || mode === 'media') return 'video';
-  return undefined;
 }
 
 function isCloudGameChat(chat: SuperAgentChat) {

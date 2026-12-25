@@ -1,3 +1,4 @@
+import { parseSilentSignInAttempt } from './silent-sign-in-attempt.ts';
 import { browserSessionStatus, hostedPopup, hostedPopupError } from './hosted-popup.ts';
 import {
   HANDOFF_SILENT_PREFIX, SILENT_SIGNIN_COOKIE_PREFIX, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
@@ -444,23 +445,6 @@ export const SILENT_SIGNIN_MISS_QUERY_PARAM = 'od_sso';
 
 function isSilentSignInState(state: string): boolean {
   return state.startsWith(SILENT_SIGNIN_STATE_PREFIX);
-}
-
-interface SilentSignInAttempt {
-  txCookieValue: string | null;
-}
-
-function parseSilentSignInAttempt(raw: string | undefined): SilentSignInAttempt {
-  const fallback: SilentSignInAttempt = { txCookieValue: null };
-  if (!raw) return fallback;
-  try {
-    const parsed = JSON.parse(decodeURIComponent(raw)) as { tx?: unknown };
-    return {
-      txCookieValue: typeof parsed.tx === 'string' && parsed.tx ? parsed.tx : null,
-    };
-  } catch {
-    return fallback;
-  }
 }
 
 function flaggedReturnLocation(returnTo: string, flag: string, value: string): string {
