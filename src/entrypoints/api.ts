@@ -1104,8 +1104,17 @@ function createCloudMediaJobsPort(deps: {
         applied: false,
       });
     }
-    const hasRequestId = typeof input.requestId === 'string' && input.requestId.trim() !== '';
-    const requestId = hasRequestId ? validateStableRequestId(input.requestId) : randomUUID();
+    const hasRequestId = input.requestId !== undefined;
+    let requestId: string;
+    if (hasRequestId) {
+      try {
+        requestId = validateStableRequestId(input.requestId);
+      } catch {
+        throw new CloudError('INVALID_ARGUMENT', 'Stable requestId required', { status: 400, applied: false });
+      }
+    } else {
+      requestId = randomUUID();
+    }
     const findExisting = () => findWorkspaceMediaRequest(deps.db, auth.workspaceId, requestId);
     // A cooldown blocks new submissions, not a lookup of an accepted request.
     // Keep payload validation below so a reused ID cannot mask a conflict.
