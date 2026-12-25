@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import {
   BUILTIN_WORKFLOW_APPS,
@@ -73,6 +73,8 @@ export function createPgWorkflowAppsStore(db: Database): WorkflowAppsStore {
           eq(workflowAppRuns.runId, runId),
           eq(workflowAppRuns.status, existing.status),
           eq(workflowAppRuns.updatedAtMs, existing.updatedAtMs),
+          // Allow early recovery only between polls. Never displace a worker submitting or resuming a clip.
+          currentStep === 'shots' && existing.status === 'running' ? isNull(workflowAppRuns.leaseOwner) : undefined,
         ),
       )
       .returning();

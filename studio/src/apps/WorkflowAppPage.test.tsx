@@ -653,6 +653,40 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(stage()?.textContent).not.toContain('Check and recover original jobs');
   });
 
+  for (const paid of [false, true]) {
+    it(`offers early ${paid ? 'explicit retry' : 'original job recovery'} without disturbing a rendering clip`, async () => {
+      const base = interruptedVideo('failed');
+      const run: WorkflowAppRunRecord = {
+        ...base, status: 'running', errorMessage: null,
+        input: { ...base.input, videoModel: 'doubao-seedance-2-6-261215' },
+        state: { ...base.state, shots: [
+          { ...base.state.shots![0], status: 'running', progress: 80 },
+          { ...base.state.shots![1], version: 3 },
+        ] },
+      };
+      const path = `${dramaRunsPath}/${run.runId}/${paid ? 'shots/2/reroll' : 'recover-clips'}`;
+      const { requests } = await renderWorkbench([run], (url) =>
+        url === path ? Response.json({ run: { ...run, status: 'queued' } }) : videoCatalog(url));
+      await act(async () => button('24h Queue').click());
+      await act(async () => button(run.title, queue()!).click());
+      await selectVideo('Seedance 2.6');
+      const recover = button('Check and recover original jobs', stage()!);
+      const retry = button('Retry all failed (1)', stage()!);
+      expect(retry.textContent).toContain('Billed again');
+      expect(retry.textContent).toContain('Est. $0.07');
+      expect(retry.disabled || recover.disabled).toBe(false);
+      expect(stage()?.textContent).toContain('80%');
+      await act(async () => (paid ? retry : recover).click());
+      const posts = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
+      expect(posts.map(([url]) => url)).toEqual([path]);
+      if (paid) {
+        expect(JSON.parse(String(posts[0][1]?.body))).toEqual({
+          videoModel: 'doubao-seedance-2-6-261215', retryAllFailed: true, expectedFailedClips: ['2:3:original'],
+        });
+      } else expect(posts[0][1]?.body).toBeUndefined();
+    });
+  }
+
   it('renders real per-shot stage, percentage, and blended top progress bar for running clips', async () => {
     const runningRun = makeSampleRun({
       status: 'running',

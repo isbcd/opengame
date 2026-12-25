@@ -253,13 +253,22 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
       const rawVideoModel = typeof body.videoModel === 'string' ? body.videoModel.trim().slice(0, 120) : '';
       const videoModel = rawVideoModel || undefined;
       const retryAllFailed = body.retryAllFailed === true;
+      let expectedFailedClips: string[] | undefined;
+      if (body.expectedFailedClips !== undefined) {
+        const keys = body.expectedFailedClips;
+        if (!retryAllFailed || !Array.isArray(keys) || !keys.length || keys.length > 12 ||
+          !keys.every(key => typeof key === 'string')) {
+          throw new CloudError('INVALID_ARGUMENT', 'Invalid failed clip list', { status: 400 });
+        }
+        expectedFailedClips = keys;
+      }
       const updated = await deps.store.rerollShot(
         workspaceOwner(auth),
         c.req.param('slug'),
         c.req.param('runId'),
         shotIndex,
         adjustPrompt,
-        videoModel || retryAllFailed ? { videoModel, retryAllFailed } : undefined,
+        videoModel || retryAllFailed ? { videoModel, retryAllFailed, expectedFailedClips } : undefined,
       );
       if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
       deps.runner.nudge();

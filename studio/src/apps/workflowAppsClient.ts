@@ -137,6 +137,7 @@ export async function rerollWorkflowAppShot(
         readonly adjustPrompt?: string;
         readonly videoModel?: string;
         readonly retryAllFailed?: boolean;
+        readonly expectedFailedClips?: readonly string[];
       },
 ): Promise<WorkflowAppRunRecord> {
   const payload: Record<string, unknown> = {};
@@ -146,6 +147,7 @@ export async function rerollWorkflowAppShot(
     if (options.adjustPrompt?.trim()) payload.adjustPrompt = options.adjustPrompt.trim();
     if (options.videoModel?.trim()) payload.videoModel = options.videoModel.trim();
     if (options.retryAllFailed) payload.retryAllFailed = true;
+    if (options.expectedFailedClips) payload.expectedFailedClips = options.expectedFailedClips;
   }
   const data = await requestJson<{ run: WorkflowAppRunRecord }>(
     `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/shots/${encodeURIComponent(String(shotIndex))}/reroll`,

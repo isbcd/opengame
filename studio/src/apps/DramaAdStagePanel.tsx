@@ -3,6 +3,7 @@ import { Input } from 'open-design-ui/input';
 import { useMemo } from 'react';
 import type { Model } from '../../../shared/gateway';
 import {
+  canRecoverDuringRender,
   estimateDramaVideoUsd,
   isWorkflowAppRunTerminal,
   type DramaAdModelPreset,
@@ -54,6 +55,7 @@ interface DramaAdStagePanelProps {
   readonly onRerollShot: (run: WorkflowAppRunRecord, shotIndex: number, retryAllFailed?: boolean) => void;
   readonly onRetryStitch: (run: WorkflowAppRunRecord) => void;
   readonly recoveringClips: boolean;
+  readonly retryingClips: boolean;
   readonly onRecoverClips: (run: WorkflowAppRunRecord) => void;
   readonly onCancelRun: (run: WorkflowAppRunRecord) => void;
 }
@@ -82,6 +84,7 @@ export function DramaAdStagePanel({
   onRerollShot,
   onRetryStitch,
   recoveringClips,
+  retryingClips,
   onRecoverClips,
   onCancelRun,
 }: DramaAdStagePanelProps) {
@@ -155,13 +158,14 @@ export function DramaAdStagePanel({
 
   // A status check uses existing job IDs only. Resuming unsubmitted clips can incur charges.
   const failedVideoStep = selectedRun?.status === 'failed' && selectedRun.currentStep === 'shots';
+  const canHandleFailures = selectedRun && (failedVideoStep || canRecoverDuringRender(selectedRun));
   const pendingClips = allShots.filter(s => s.status === 'pending' && !s.mediaJobId);
   const firstPending = pendingClips[0];
   const canResume = failedVideoStep && firstPending && doneCount + pendingClips.length === allShots.length &&
     selectedRun.state.turnaround?.status === 'succeeded' && selectedRun.state.plan &&
     (selectedRun.mode === 'auto' || selectedRun.state.turnaround.confirmedAt);
-  const canRecover = failedVideoStep && allShots.some(s => s.status === 'failed' && s.mediaJobId);
-  const modelWarning = failedVideoStep && selectedRun.state.plan?.sourceTimeline
+  const canRecover = canHandleFailures && allShots.some(s => s.status !== 'succeeded' && s.mediaJobId);
+  const modelWarning = canHandleFailures && selectedRun.state.plan?.sourceTimeline
     ? dramaVideoWarning(selectedVideoModel, allShots.filter(s => s.status === 'failed' || pendingClips.includes(s)), t)
     : undefined;
   const retryWarning = modelWarning && `${modelWarning} · ${t('Script Intake')} → ${t('Video model engine')}`;
@@ -171,6 +175,7 @@ export function DramaAdStagePanel({
       size="sm"
       type="button"
       loading={recoveringClips}
+      disabled={retryingClips}
       onClick={() => onRecoverClips(selectedRun)}
     >
       {t('Check and recover original jobs')}
@@ -181,7 +186,7 @@ export function DramaAdStagePanel({
       variant="primary"
       size="sm"
       type="button"
-      disabled={Boolean(retryWarning)}
+      disabled={retryingClips || Boolean(retryWarning)}
       onClick={() => onRerollShot(selectedRun, firstPending.index, true)}
     >
       {t('Continue with {model} ({count})', { model: selectedVideoModel.label, count: pendingClips.length })}
@@ -682,7 +687,7 @@ export function DramaAdStagePanel({
                         size="sm"
                         type="button"
                         icon={<RemixIcon name="refresh-line" size={12} />}
-                        disabled={recoveringClips || Boolean(retryWarning) || busyCount > 0 || !failedVideoStep}
+                        disabled={recoveringClips || retryingClips || Boolean(retryWarning) || !canHandleFailures}
                         onClick={() => onRerollShot(selectedRun, firstFailedShot.index, true)}
                       >
                         {pendingClips.length && selectedVideoModel
@@ -694,6 +699,7 @@ export function DramaAdStagePanel({
                             })
                           : t('Retry all failed ({count})', { count: errCount })}
                         {` · ${t('Billed again')}`}
+                        {rerollPreset && ` · ${t('Est. {usd}', { usd: fmtUsd(estimateDramaVideoUsd(rerollPreset, errCount + pendingClips.length)) })}`}
                       </Button>
                     )}
                   </div>
@@ -829,7 +835,7 @@ export function DramaAdStagePanel({
                           size="sm"
                           type="button"
                           icon={<RemixIcon name="refresh-line" size={12} />}
-                          disabled={recoveringClips || selectedRun.status === 'queued' || selectedRun.status === 'running' ||
+                          disabled={recoveringClips || retryingClips || selectedRun.status === 'queued' || selectedRun.status === 'running' ||
                             Boolean(selectedRun.state.plan?.sourceTimeline && dramaVideoWarning(selectedVideoModel, [shot], t))}
                           onClick={() => onRerollShot(selectedRun, shot.index)}
                         >

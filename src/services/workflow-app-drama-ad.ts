@@ -36,9 +36,13 @@ import {
   snapVideoDurationToModel,
   verifyDramaSourceTimeline,
 } from './workflow-app-drama-director.ts';
+import { normalizeGatewayErrorMessage } from './model-gateway.ts';
 import { WorkflowAppLeaseLostError } from './workflow-app-llm.ts';
 import type { WorkflowAppStitchPort } from './workflow-app-stitcher.ts';
 import type { WorkflowAppsStore } from './workflow-apps-store.ts';
+
+// Stagger dispatch by a poll interval, without waiting for earlier renders to finish.
+const MAX_NEW_ACTIVE_CLIPS_PER_TICK = 2;
 
 export interface DramaAdRunnerContext {
   readonly store: WorkflowAppsStore;
@@ -202,7 +206,7 @@ export async function advanceDramaAdRun(
   const needsImage = !state.turnaround?.mediaJobId && state.turnaround?.status !== 'succeeded';
   const needsVideo = state.turnaround?.status === 'succeeded' &&
     (run.mode === 'auto' || state.turnaround.confirmedAt) &&
-    state.shots?.some((shot) => shot.status !== 'succeeded' && !shot.mediaJobId && shot.stage !== 'recovery_only');
+    state.shots?.some((shot) => shot.status === 'pending' && !shot.mediaJobId && shot.stage !== 'recovery_only');
   if (state.plan.sourceTimeline && (needsImage || needsVideo)) {
     verifyDramaSourceTimeline(
       run.input.script || run.title, cfg.shotCount, state.shots ?? [], state.plan.timingMode ?? 'legacy',
@@ -458,7 +462,7 @@ export async function advanceDramaAdRun(
   const allShotsDone = existingShots.length > 0 && existingShots.every((s) => s.status === 'succeeded');
 
   if (!allShotsDone) {
-    const liveModels = await loadLiveModels(ctx, actor);
+    const liveModels = needsVideo ? await loadLiveModels(ctx, actor) : [];
     const { matchedVideoModel, resolvedVideoModelId, turnaroundRef, resolvedRatio, enableAudioToggle } =
       resolveDramaAdVideoTarget({
         liveModels,
@@ -480,7 +484,7 @@ export async function advanceDramaAdRun(
     // Check every new clip before submitting the first one. Never extend a dense
     // locked line a second time or leave a partially submitted, mistimed batch.
     const submissions = existingShots.map((shot) => {
-      if (shot.mediaJobId || shot.status === 'succeeded' || shot.stage === 'recovery_only') return undefined;
+      if (shot.mediaJobId || shot.status !== 'pending' || shot.stage === 'recovery_only') return undefined;
       const targetSec = currentPlan.sourceTimeline ? shot.durationSec : estimateNaturalShotDurationSec(
         { lines: shot.lines, dialogue: shot.dialogue, requestedDurationSec: shot.durationSec },
         scriptLang,
@@ -501,20 +505,26 @@ export async function advanceDramaAdRun(
     let traces = state.traces;
     const outputs: Record<string, WorkflowAppArtifactRecord> = { ...state.outputs };
 
+    let newActiveClips = 0;
     for (let i = 0; i < existingShots.length; i += 1) {
       const shot = existingShots[i];
-      if (shot.status === 'succeeded' || shot.stage === 'recovery_only') {
+      if (shot.status === 'succeeded' || shot.status === 'failed' || shot.stage === 'recovery_only') {
         updatedShots.push(shot);
         continue;
       }
       const shotVersion = shot.version || 1;
       const requestId = `${run.runId}_vid_${shot.slot}_v${shotVersion}`;
+      if (!shot.mediaJobId && shot.status !== 'pending') throw new Error('Missing active video job ID.');
       const isNewSubmission = !shot.mediaJobId;
       const reviewOriginal = shot.status === 'pending' && shot.stage === 'checking_original' && Boolean(shot.mediaJobId);
       let result: ParsedMediaJobResult;
       let effectiveDurationSec = shot.durationSec;
 
       if (isNewSubmission) {
+        if (newActiveClips >= MAX_NEW_ACTIVE_CLIPS_PER_TICK) {
+          updatedShots.push(shot);
+          continue;
+        }
         // Renew lease & verify run has not been cancelled/rerolled before incurring a new video generation.
         const stillOwned = await ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs);
         if (!stillOwned) {
@@ -539,17 +549,35 @@ export async function advanceDramaAdRun(
             ...(turnaroundRef.length > 0 ? { references: turnaroundRef } : {}),
           }),
         );
+        if (result.state === 'queued' || result.state === 'running') newActiveClips += 1;
       } else {
         const originalId = shot.mediaJobId!;
-        const raw = await ctx.mediaJobs.getJob(actor, originalId);
-        result = parseMediaJobPayload(raw);
-        const job = (raw.job ?? raw) as GenerationJob;
-        if (reviewOriginal && ctx.mediaJobs.resumeJob && job.id === originalId &&
-          job.modality === 'video' && job.model && resumableJob(job)) {
-          if (!(await ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs))) return;
-          const resumeId = `${requestId}_resume_${run.updatedAtMs}`;
-          result = parseMediaJobPayload(await ctx.mediaJobs.resumeJob(actor, originalId, resumeId));
-          if (result.jobId !== originalId) throw new Error('Resumed media job ID does not match the original clip.');
+        try {
+          const raw = await ctx.mediaJobs.getJob(actor, originalId);
+          result = parseMediaJobPayload(raw);
+          const job = (raw.job ?? raw) as GenerationJob;
+          if (reviewOriginal && ctx.mediaJobs.resumeJob && job.id === originalId &&
+            job.modality === 'video' && job.model && resumableJob(job)) {
+            if (!(await ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs))) return;
+            const resumeId = `${requestId}_resume_${run.updatedAtMs}`;
+            try {
+              result = parseMediaJobPayload(await ctx.mediaJobs.resumeJob(actor, originalId, resumeId));
+            } catch (error) {
+              // A concurrent recovery can win. Reconcile with the same job, never submit a replacement.
+              ctx.logger?.warn('Rechecking clip after recovery conflict', { originalId, error: String(error) });
+              result = parseMediaJobPayload(await ctx.mediaJobs.getJob(actor, originalId));
+            }
+          }
+          if (result.jobId !== originalId) throw new Error('Media job ID does not match the original clip.');
+        } catch (error) {
+          // An unavailable status read must not interrupt siblings or cause a new submission.
+          ctx.logger?.warn('Could not inspect original clip', { originalId, error: String(error) });
+          const failures = (shot.statusReadFailures ?? 0) + 1;
+          if (!reviewOriginal && failures <= 2) {
+            updatedShots.push({ ...shot, statusReadFailures: failures, stage: 'reconnecting' });
+            continue;
+          }
+          result = { jobId: originalId, state: 'failed', error: normalizeGatewayErrorMessage('request_state_unknown') };
         }
       }
 
@@ -580,6 +608,7 @@ export async function advanceDramaAdRun(
       const updatedShot: WorkflowAppShotState = {
         ...shot,
         durationSec: effectiveDurationSec,
+        statusReadFailures: undefined,
         version: shotVersion,
         mediaJobId: result.jobId || shot.mediaJobId,
         assetId,
@@ -603,11 +632,12 @@ export async function advanceDramaAdRun(
       };
       updatedShots.push(updatedShot);
 
+      const previousTrace = traces.find(t => t.requestId === requestId);
       traces = upsertTrace(traces, {
         id: `trace_${requestId}`,
         stepId: 'shots',
         operation: 'atomic_video',
-        model: traces.find(t => t.requestId === requestId)?.model ?? resolvedVideoModelId,
+        model: previousTrace?.model ?? resolvedVideoModelId,
         requestId,
         status:
           result.state === 'completed'
@@ -617,8 +647,8 @@ export async function advanceDramaAdRun(
               : result.state === 'cancelled'
                 ? 'cancelled'
                 : 'running',
-        startedAt: nowIso,
-        ...(result.state === 'completed' || result.state === 'failed' ? { finishedAt: nowIso } : {}),
+        startedAt: previousTrace?.startedAt ?? nowIso,
+        finishedAt: shotStatus === 'running' ? undefined : nowIso,
         mediaJobId: result.jobId || shot.mediaJobId,
         detail: result.error ?? `${shot.label} (${effectiveDurationSec}s)`,
       });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import {
   BUILTIN_WORKFLOW_APPS,
+  failedClipKeys,
   isWorkflowAppRunTerminal,
   type WorkflowAppBootstrapInfo,
   type WorkflowAppDefinition,
@@ -71,6 +72,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const notify = useCallback((message: string) => showToast(message, 'info'), [showToast]);
   const [submitting, setSubmitting] = useState(false);
   const [recoveringClips, setRecoveringClips] = useState(false);
+  const [retryingClips, setRetryingClips] = useState(false);
 
   const [draftInputs, setDrafts] = useState<DraftScriptItem[]>([
     { id: 'initial', title: '', script: '', selected: true },
@@ -563,12 +565,15 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
       models.openLockedModelGate(models.selectedVideoModel, 'video');
       return;
     }
+    if (retryingClips || recoveringClips) return;
+    setRetryingClips(true);
     const nextVideoModel = models.selectedVideoModel?.modelId;
     const modelChanged = Boolean(nextVideoModel && nextVideoModel !== run.input.videoModel);
     try {
       const updated = await rerollWorkflowAppShot(activeSlug, run.runId, shotIndex, {
         videoModel: nextVideoModel,
         retryAllFailed,
+        ...(retryAllFailed && run.status === 'running' ? { expectedFailedClips: failedClipKeys(run) } : {}),
       });
       applyRunChanges([updated]);
       if (retryAllFailed && !run.state.shots?.some(s => s.status === 'failed') && models.selectedVideoModel) {
@@ -598,10 +603,13 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRetryingClips(false);
     }
   };
 
   const handleRecoverClips = async (run: WorkflowAppRunRecord) => {
+    if (retryingClips || recoveringClips) return;
     setRecoveringClips(true);
     try {
       const updated = await recoverWorkflowAppClips(activeSlug, run.runId);
@@ -747,6 +755,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
     handleRerollCast,
     handleRerollShot,
     recoveringClips,
+    retryingClips,
     handleRecoverClips,
     handleRetryStitch,
     handleCloneVariants,

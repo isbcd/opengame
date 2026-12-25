@@ -339,6 +339,7 @@ export interface WorkflowAppShotState {
   readonly progress?: number;
   readonly stage?: string;
   readonly error?: string;
+  readonly statusReadFailures?: number;
   readonly versions?: readonly WorkflowAppShotVersion[];
 }
 
@@ -637,6 +638,20 @@ export const BUILTIN_WORKFLOW_APPS: readonly WorkflowAppDefinition[] = [
     updatedAt: BUILTIN_TIMESTAMP,
   },
 ];
+
+/** Only interrupt polling between submissions, never while a clip is awaiting its job ID. */
+export function canRecoverDuringRender(run: WorkflowAppRunRecord): boolean {
+  const { shots, plan, turnaround } = run.state;
+  return run.status === 'running' && run.currentStep === 'shots' && !!plan &&
+    turnaround?.status === 'succeeded' && (run.mode === 'auto' || !!turnaround.confirmedAt) &&
+    !!shots?.some(s => s.status === 'failed') &&
+    shots.every(s => !!s.mediaJobId && (s.status === 'failed' || s.status === 'running' || s.status === 'succeeded'));
+}
+
+/** Bind a paid retry to exactly the clips and versions shown, ignoring unrelated progress updates. */
+export function failedClipKeys(run: WorkflowAppRunRecord): string[] {
+  return (run.state.shots ?? []).filter(s => s.status === 'failed').map(s => `${s.index}:${s.version}:${s.mediaJobId ?? ''}`);
+}
 
 export function isWorkflowAppRunTerminal(status: WorkflowAppRunStatus): boolean {
   return status === 'succeeded' || status === 'failed' || status === 'cancelled';

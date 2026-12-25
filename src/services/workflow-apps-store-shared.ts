@@ -4,6 +4,8 @@ import {
   BUILTIN_WORKFLOW_APPS,
   DRAMA_AD_MODEL_PRESETS,
   MAX_BATCH_ITEMS,
+  canRecoverDuringRender,
+  failedClipKeys,
   type CreateWorkflowAppInput,
   type WorkflowAppConfig,
   type WorkflowAppDefinition,
@@ -166,6 +168,7 @@ export interface WorkflowAppsStore {
     options?: {
       readonly videoModel?: string;
       readonly retryAllFailed?: boolean;
+      readonly expectedFailedClips?: readonly string[];
     },
   ): Promise<WorkflowAppRunRecord | null>;
   recoverClips(owner: CloudDataOwner, appSlug: string, runId: string): Promise<WorkflowAppRunRecord | null>;
@@ -306,6 +309,7 @@ export function buildRerollTurnaroundState(
 }
 
 function assertFailedVideoStep(existing: WorkflowAppRunRecord): void {
+  if (canRecoverDuringRender(existing)) return;
   if (existing.status !== 'failed' || existing.currentStep !== 'shots' ||
     !existing.state.plan || existing.state.turnaround?.status !== 'succeeded' ||
     (existing.mode === 'confirm_turnaround' && !existing.state.turnaround.confirmedAt)) {
@@ -319,13 +323,26 @@ export function buildRerollShotState(
   adjustPrompt: string | undefined,
   nowIso: string,
   retryAllFailed = false,
+  expectedFailedClips?: readonly string[],
 ): WorkflowAppRunState {
   const shots = existing.state.shots ?? [];
   const target = shots.find((s) => s.index === shotIndex);
   if (!target) {
     throw new CloudError('NOT_FOUND', `Shot #${shotIndex} not found on run ${existing.runId}`, { status: 404 });
   }
-  if (retryAllFailed) assertFailedVideoStep(existing);
+  if (retryAllFailed) {
+    assertFailedVideoStep(existing);
+    if (existing.status === 'running' || expectedFailedClips) {
+      const current = failedClipKeys(existing);
+      if (!expectedFailedClips || !current.length || current.length !== expectedFailedClips.length ||
+        current.some((key, i) => key !== expectedFailedClips[i]) ||
+        shots.some(s => s.status === 'pending' && !s.mediaJobId)) {
+        throw new CloudError('VERSION_CONFLICT', 'Failed clips changed. Review the latest clips before retrying.', { status: 409 });
+      }
+    }
+  } else if (existing.status === 'running' || existing.status === 'queued') {
+    throw new CloudError('VERSION_CONFLICT', 'Cannot reroll an active clip individually', { status: 409 });
+  }
 
   const shouldResetShot = (shot: WorkflowAppShotState): boolean =>
     retryAllFailed
@@ -445,6 +462,7 @@ export function createWorkflowRunResetMethods(
             adjustPrompt,
             nowIso,
             Boolean(options?.retryAllFailed),
+            options?.expectedFailedClips,
           ),
         };
       });
@@ -459,7 +477,7 @@ export function createWorkflowRunResetMethods(
         return { state: {
           ...state,
           shots: state.shots.map(shot => {
-            if (shot.status === 'succeeded') return shot;
+            if (shot.status === 'succeeded' || shot.status === 'running') return shot;
             if (!shot.mediaJobId) return { ...shot, stage: 'recovery_only' };
             return { ...shot, status: 'pending', stage: 'checking_original', error: undefined };
           }),

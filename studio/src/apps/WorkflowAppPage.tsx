@@ -200,6 +200,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
               }
               onRetryStitch={(run) => void wb.handleRetryStitch(run)}
               recoveringClips={wb.recoveringClips}
+              retryingClips={wb.retryingClips}
               onRecoverClips={(run) => void wb.handleRecoverClips(run)}
               onCancelRun={(run) => void wb.handleCancelRun(run)}
             />
