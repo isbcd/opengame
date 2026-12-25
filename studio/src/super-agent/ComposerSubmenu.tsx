@@ -13,7 +13,7 @@ import {
   resourceKindLabel,
 } from './ResourcePickerDialog';
 import { useComposerResources, type ComposerSubmenuKind } from './useComposerResources';
-import { RiCloseLine, RiFolderLine, RiSearchLine } from 'open-design-ui/icons';
+import { RiCheckLine, RiCloseLine, RiFolderLine, RiSearchLine } from 'open-design-ui/icons';
 
 export function ComposerSubmenu({
   trigger, kind, label, open, onOpenChange, parentList, selectedKeys, onSelect,
@@ -138,29 +138,31 @@ export function ComposerSubmenu({
       )}
     >
       <div className="om-sa-mention-menu-head">
-        <div className="om-sa-mention-search">
-          <RiSearchLine size={14} />
-          <Input
-            ref={search}
-            type="text"
-            role="searchbox"
-            data-panel-search-input
-            className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
-            inputClassName="px-0"
-            value={query}
-            placeholder={placeholder}
-            aria-label={isProject ? t('Search projects') : placeholder}
-            aria-controls={listId}
-            aria-activedescendant={activeId}
-            onChange={event => { setQuery(event.target.value); setCursor(0); }}
-          />
-          {query && (
-            <Button variant="plain" className="om-sa-mention-search-clear" aria-label={t('Clear search')}
-              onClick={() => { setQuery(''); setCursor(0); search.current?.focus(); }}>
-              <RiCloseLine size={13} />
-            </Button>
-          )}
-        </div>
+        <Input
+          ref={search}
+          size="default"
+          type="text"
+          role="searchbox"
+          data-panel-search-input
+          className="om-sa-mention-search"
+          prefix={<RiSearchLine size={14} className="text-text-muted" />}
+          suffix={query ? (
+            <Button
+              variant="ghost"
+              size="xxs"
+              className="om-sa-mention-search-clear"
+              aria-label={t('Clear search')}
+              icon={<RiCloseLine size={13} />}
+              onClick={() => { setQuery(''); setCursor(0); search.current?.focus(); }}
+            />
+          ) : undefined}
+          value={query}
+          placeholder={placeholder}
+          aria-label={isProject ? t('Search projects') : placeholder}
+          aria-controls={listId}
+          aria-activedescendant={activeId}
+          onChange={event => { setQuery(event.target.value); setCursor(0); }}
+        />
       </div>
       {result?.failed && (
         <div className="flex items-center justify-between gap-2 px-3 py-1 text-xs" role="status">
@@ -194,7 +196,7 @@ export function ComposerSubmenu({
               aria-selected={picked}
               data-selected={picked || undefined}
               data-active={cursor === index || undefined}
-              className="om-sa-mention-row"
+              className="om-sa-mention-row rounded-(--r3)"
               onMouseDown={event => event.preventDefault()}
               onPointerMove={() => setCursor(index)}
               onClick={() => choose(index)}
@@ -208,8 +210,12 @@ export function ComposerSubmenu({
                 <strong title={title}>{title}</strong>
                 {subtitle && <small title={subtitle}>{subtitle}</small>}
               </span>
-              {picked ? <span className="om-sa-mention-row-trailing">{t('Selected')}</span>
-                : !isProject && !isLibrary && <span className="om-sa-mention-row-kind">{t(resourceKindLabel(item.kind))}</span>}
+              {picked ? (
+                <span className="om-sa-mention-row-trailing">
+                  <RiCheckLine size={14} aria-hidden="true" />
+                  {t('Selected')}
+                </span>
+              ) : !isProject && !isLibrary && <span className="om-sa-mention-row-kind">{t(resourceKindLabel(item.kind))}</span>}
             </Button>
           );
         })}
