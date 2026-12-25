@@ -41,6 +41,17 @@ function discardSession(storage: Storage) {
   removeStoredValue(storage, ownerKey);
 }
 
+/** Inspect the intent without binding a guest session to a cached account. */
+export function hasTicketedStudioDraft(): boolean {
+  try {
+    const raw = safeSessionStorage()?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
+    return Boolean(raw && JSON.parse(raw)?.ticket);
+  } catch {
+    // fail-open: Without a readable intent there is no ticket to resume.
+    return false;
+  }
+}
+
 /** Also check ownership on cold loads, when the previous document missed storage events. */
 export function studioSessionStorage(): Storage | null {
   const storage = safeSessionStorage();
