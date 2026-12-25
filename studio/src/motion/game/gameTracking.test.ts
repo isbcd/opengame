@@ -4,6 +4,7 @@ import type { GameCard } from '../../../../shared/game-contract';
 import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-runtime-config';
 import { validProperties } from '../../../../tracking/core.ts';
 import { studioEvents } from '../../../../tracking/events.ts';
+import { attributedGameIdFor } from './gameAttribution';
 import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests, syncV2ActivePageContext } from '../trackingV2';
 
 const sent: { event: string; properties: Record<string, unknown> }[] = [];
@@ -350,6 +351,10 @@ describe('Game Studio tracking v2', () => {
       { page: 'studio', area: 'game_detail', element: 'remix', work_id: mineWithExternalMeta.id },
       { page: 'studio', area: 'game_detail', element: 'remix', work_id: nestedRemixWithPersistedRoot.id, template_id: 'plants-vs-zombies' },
     ]);
+    expect(attributedGameIdFor(templateGame)).toBe('plants-vs-zombies');
+    expect(attributedGameIdFor(remixedFromTemplate)).toBe('plants-vs-zombies');
+    expect(attributedGameIdFor(remixedFromUserWork)).toBeUndefined();
+    expect(attributedGameIdFor(nestedRemixWithPersistedRoot)).toBe('plants-vs-zombies');
   });
 
   it('bridges preview refresh, collection banner, assets clicks, and all community helpers in v2', async () => {
