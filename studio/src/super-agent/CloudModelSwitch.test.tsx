@@ -445,8 +445,9 @@ const switchButton = 'Switch to Model B & retry';
 
 it.each([
   ['unavailable model', switchButton, false, retryText],
-  ['failed first turn', switchButton, false, retryText],
-  ['partial turn', switchButton, true, continueText],
+  ['unavailable model after progress', switchButton, true, continueText],
+  ['failed first turn', 'Retry', false, retryText],
+  ['partial turn', 'Retry', true, continueText],
   ['continue', 'Continue', true, continueText],
   ['auth retry', 'Retry', false, retryText],
   ['existing chat handoff', null, false, retryText],
@@ -454,10 +455,10 @@ it.each([
   const chat = makeCloudChat({
     state: 'failed',
     error: 'The cloud Agent could not finish this message. Try again.',
-    errorCode: scenario === 'auth retry' ? 'AUTH_ERROR' : 'MODEL_ERROR',
+    errorCode: scenario === 'auth retry' ? 'AUTH_ERROR' : scenario === 'continue' ? undefined : 'MODEL_ERROR',
     messages: [{ id: 'u1', role: 'user', text: retryText, createdAt: 1 }],
   });
-  if (scenario === 'unavailable model') {
+  if (label === switchButton) {
     chat.error = 'The selected cloud model is unavailable. Choose another model.';
     chat.pilotFailure = { code: 'model_unavailable', canContinue: false, guidance: 'choose_model' };
   }
@@ -486,6 +487,55 @@ it.each([
     const body = JSON.parse(String(init.body));
     expect(body.text).toBe(text);
     if (label === switchButton) expect(body.model).toBe('provider/b');
+    if (scenario === 'failed first turn' || scenario === 'partial turn') expect(body.model).toBe('provider/a');
     if (!label) expect(body.followUpBehavior).toBe('queue');
   });
+});
+
+it.each([
+  { failure: 'limited', progress: false },
+  { failure: 'limited', progress: true },
+  { failure: 'unavailable', progress: false },
+  { failure: 'unavailable', progress: true },
+  { failure: 'quota', progress: false },
+])('recovers a $failure turn with progress=$progress through the workspace', async ({ failure, progress }) => {
+  const unavailable = failure === 'unavailable';
+  const quota = failure === 'quota';
+  const chat = makeCloudChat({
+    state: 'failed',
+    ...(unavailable
+      ? { error: 'The selected cloud model is unavailable. Choose another model.', pilotFailure: { code: 'model_unavailable', guidance: 'choose_model', canContinue: false } as const }
+      : { errorCode: 'RATE_LIMITED' as const, error: quota ? 'HTTP 402 quota_exceeded' : 'Upstream model rate_limited' }),
+    messages: [
+      { id: 'u1', role: 'user', text: 'Build a puzzle game', mode: 'game', createdAt: 1001 },
+      ...(progress ? [{ id: 'a1', role: 'assistant' as const, text: 'Created the board.', createdAt: 1002 }] : []),
+    ],
+  });
+  const onTurn = vi.fn(() => Response.json({ conversation: { ...chat, state: 'running', updatedAt: 3000 } }));
+  const onSwitchModel = vi.fn();
+  await mountCloudWorkspace({ chat, onTurn, onSwitchModel });
+  const selector = quota ? '[data-kind="top_up"]' : unavailable ? '[data-kind="choose_model"]' : '.om-sa-error-card';
+  const card = await vi.waitFor(() => {
+    const element = container.querySelector<HTMLElement>(selector);
+    expect(element, container.textContent?.slice(-400)).toBeTruthy();
+    return element!;
+  }, { timeout: 5000 });
+  expect(onTurn).not.toHaveBeenCalled();
+  expect(onSwitchModel).not.toHaveBeenCalled();
+  if (quota) {
+    expect(card.querySelector('[data-cta="top_up_credits"]')).toBeTruthy();
+    expect(container.querySelector('.om-sa-continue-btn')).toBeNull();
+    return;
+  }
+  const buttons = card.querySelectorAll('button');
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0]!.textContent).toBe(unavailable ? 'Switch to Model B & retry' : 'Retry');
+  await act(async () => buttons[0]!.click());
+  await vi.waitFor(() => expect(onTurn).toHaveBeenCalledOnce());
+  expect(onTurn).toHaveBeenCalledWith(expect.objectContaining({
+    text: progress ? 'Continue from where you stopped and finish the task.' : 'Build a puzzle game',
+    model: unavailable ? 'provider/b' : 'provider/a',
+    ...(progress ? {} : { mode: 'game' }),
+  }));
+  expect(onSwitchModel).not.toHaveBeenCalled();
 });

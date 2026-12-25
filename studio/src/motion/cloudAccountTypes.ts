@@ -76,6 +76,7 @@ export interface CloudSummaryApiResponse {
 }
 
 export type CloudSummaryEpochStamp = {
+  resumeOneTap?: () => void;
   accountEpoch: number;
   billingEpoch: number;
   isBilling: boolean;
