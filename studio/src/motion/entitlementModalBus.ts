@@ -38,6 +38,8 @@ export interface EntitlementModalRequest {
   triggerLabel?: string;
   returnTo?: string;
   entryId?: string;
+  /** True when the direct trigger button already emitted v2 `element_clicked(sign_in)` with this `entryId`. */
+  signInClickTracked?: boolean;
   attribution?: EntitlementAttributionContext;
   /** Prefer in-place OIDC popup sign-in so active stages (e.g., a running game) do not reload. */
   preferPopup?: boolean;

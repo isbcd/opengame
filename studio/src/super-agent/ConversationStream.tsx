@@ -1404,7 +1404,7 @@ export function ConversationStream({
         mode: 'guest',
         hookId,
         entryId,
-        ...(pickerEntryId || mediaDraft ? { preferPopup: true } : {}),
+        ...(pickerEntryId ? { signInClickTracked: true, preferPopup: true } : mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
         onAgentLogin: agentSend ? account => {
