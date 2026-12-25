@@ -34,7 +34,7 @@ export interface ImageDockSettings extends ImageSettings {
 /** Design Studio and the image dock keep the same popover mounted while changing models. */
 export function MediaModelPopover({
   open, onOpenChange, title, modality, list, providers, defaultRouteModel, selectedModel,
-  parameterStyle, modelsActive = true, fallbackLabel = title, disabled, imageSettings, onSelect, onOpenModelSettings, dock,
+  parameterStyle, modelsActive = true, fallbackLabel = title, disabled, imageSettings, onSelect, onOpenModelSettings, modelTier, dock,
 }: {
   open: boolean;
   onOpenChange: (next: boolean) => void;
@@ -51,6 +51,7 @@ export function MediaModelPopover({
   imageSettings?: ImageSettings;
   onSelect: (id: string, model?: Model) => void;
   onOpenModelSettings?: () => void;
+  modelTier?: (model: Model) => { locked: boolean; badge: ReactNode };
   dock?: {
     label: (model: Model) => string;
     total: number;
@@ -149,7 +150,7 @@ export function MediaModelPopover({
           </Button>}
 
           {list.map(model => {
-            const tier = dock?.tier(model);
+            const tier = modelTier?.(model) ?? dock?.tier(model);
             const isSelected = modelsActive && selectedModel?.id === model.id && !tier?.locked;
             const ready = isModelRunnableOnProvider(model, providers);
             return (
@@ -164,7 +165,7 @@ export function MediaModelPopover({
                 className="om-sa-mode-model-row"
                 onClick={() => {
                   onSelect(model.id, model);
-                  if (!imageSettings) onOpenChange(false);
+                  if (!imageSettings || tier?.locked) onOpenChange(false);
                 }}
               >
                 <span className="om-sa-mode-model-avatar" aria-hidden="true">

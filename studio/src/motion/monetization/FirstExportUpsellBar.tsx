@@ -13,6 +13,7 @@ import { newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution
 import { templateTrackingIds } from '../entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
+import { toV2MonetizationStudio, type MonetizationStudioId } from '../../../../shared/monetization-studio';
 import { resolveTieredUpsellAudience, type UpgradeTargetTier } from './InlineUpgradeStrip';
 import { openBalanceGate } from './monetizationGateBus';
 import { resolveAccountStorageKey, resolveMonthlyToAnnualPlan } from './highArpuUpsell';
@@ -136,10 +137,12 @@ export function resetFirstExportUpsellDismissal(): void {
   for (const listener of dismissalListeners) listener();
 }
 
-const PLUS_COPY_BY_STUDIO: Record<'motion' | 'game' | 'design', string> = {
+const PLUS_COPY_BY_STUDIO: Record<MonetizationStudioId, string> = {
   game: 'Upgrade to Plus to unlock AI game art, SFX & music',
   design: 'Upgrade to Plus for cloud AI image, video & audio',
   motion: 'Upgrade to Plus for cloud AI image, video & audio',
+  ads: 'Upgrade to Plus to unlock hosted image, video & audio generation',
+  super_agent: 'Upgrade to Plus to unlock flagship models & hosted generation',
 };
 
 const HIGHER_TIER_SINGLE_LINE_COPY: Record<Exclude<UpgradeTargetTier, 'plus'>, { title: string; cta: string }> = {
@@ -161,7 +164,7 @@ export function deliverableUpsellStudioId(kind: string): 'motion' | 'game' | 'de
 }
 
 export interface FirstExportUpsellBarProps {
-  studioId: 'motion' | 'game' | 'design';
+  studioId: MonetizationStudioId;
   pageName?: CreativePage;
   placementId?: string;
   className?: string;
@@ -192,6 +195,7 @@ export function FirstExportUpsellBar({
   const entryIdRef = useRef(entryId);
   entryIdRef.current = entryId;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(pageName) });
+  const v2Studio = toV2MonetizationStudio(studioId);
   const viewedAccountRef = useRef<string | null>(null);
 
   const tierOffer = resolveMonthlyToAnnualPlan(account) === null
@@ -244,7 +248,7 @@ export function FirstExportUpsellBar({
         entry_id: entryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: studioId, viewKey: `first_export_upsell_bar:${studioId}` },
+      { studio: v2Studio, viewKey: `first_export_upsell_bar:${studioId}` },
     );
     const effectiveEntryId =
       v2Result?.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : entryIdRef.current;
@@ -256,7 +260,7 @@ export function FirstExportUpsellBar({
       studio_id: studioId,
       entry_id: effectiveEntryId,
     });
-  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId]);
+  }, [eligible, routeCtx.suppressed, routeCtx.page, routeCtx.scene, accountKey, pageName, studioId, v2Studio]);
 
   if (!eligible) return null;
 
@@ -280,7 +284,7 @@ export function FirstExportUpsellBar({
         entry_id: clickedId,
         ...templateTrackingIds(),
       },
-      { studio: studioId },
+      { studio: v2Studio },
     );
     const resolvedPlacementId = placementId ?? `cloud_web__artifact_ready__${studioId}__all__export_done_upsell`;
     openBalanceGate({
@@ -309,7 +313,7 @@ export function FirstExportUpsellBar({
         entry_id: entryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: studioId },
+      { studio: v2Studio },
     );
     setDismissedAccountKey(accountKey);
     setSlotState({ accountKey, allowed: false });

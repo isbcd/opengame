@@ -45,7 +45,7 @@ export function FirstExportUpsellBar({
   placementId,
   className,
 }: {
-  studioId: 'game' | 'motion' | 'design';
+  studioId: 'motion' | 'game' | 'design' | 'super_agent' | 'ads';
   pageName?: string;
   placementId?: string;
   className?: string;

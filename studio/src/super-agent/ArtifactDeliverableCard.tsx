@@ -20,7 +20,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
 import { deliverableUpsellStudioId, FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
 import { MonthlyToAnnualNudgeBar } from '../motion/monetization/MonthlyToAnnualNudgeBar';
-import { isMediaArtifact } from './assetPresentation';
+import { isMediaArtifact, mediaDownloadExtension } from './assetPresentation';
+import { DeliverableExportUpsell } from './DeliverableExportUpsell';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
@@ -303,13 +304,6 @@ function resolveMediaDownloadUrl(artifact: SuperAgentArtifact, cloud = false): s
   return undefined;
 }
 
-function mediaDownloadExtension(kind: SuperAgentArtifact['kind']): string {
-  if (kind === 'motion-export' || kind === 'asset-video') return 'mp4';
-  if (kind === 'asset-audio') return 'mp3';
-  if (kind === 'asset-3d') return 'glb';
-  return 'png';
-}
-
 export function safeFilenameSlug(title: string, fallback: string): string {
   const cleaned = title
     .toLowerCase()
@@ -491,6 +485,7 @@ export function ArtifactDeliverableCard({
 }: ArtifactDeliverableCardProps) {
   const { t } = useI18n();
   const [exportBusy, setExportBusy] = useState(false);
+  const [exported, setExported] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -609,6 +604,7 @@ export function ArtifactDeliverableCard({
         fallback,
       );
       onNotify?.(t('Exported {name}', { name: filename }), 'info');
+      setExported(true);
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Export failed'), 'error');
     } finally {
@@ -626,6 +622,7 @@ export function ArtifactDeliverableCard({
         filePath: artifact.entry ?? null,
       });
       onNotify?.(t('Exported {name}', { name: filename }), 'info');
+      setExported(true);
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Export failed'), 'error');
     } finally {
@@ -639,6 +636,7 @@ export function ArtifactDeliverableCard({
     try {
       const filename = await triggerFetchDownload(url, fallbackName);
       onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
+      setExported(true);
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
     } finally {
@@ -1024,6 +1022,8 @@ export function ArtifactDeliverableCard({
         {upsellStudioId && <FirstExportUpsellBar studioId={upsellStudioId} pageName="creative_studio" placementId={`cloud_web__artifact_ready__${upsellStudioId}__all__e15_deliverable`} className="om-sa-deliverable-upsell" />}
         {!unfinishedGame && <MonthlyToAnnualNudgeBar artifactId={artifact.id} artifactKind={artifact.kind} pageName="creative_studio" />}
       </div>
+
+      {exported && <DeliverableExportUpsell artifact={artifact} />}
 
       {lightboxMedia && (
         <MediaPreviewLightbox
