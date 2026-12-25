@@ -83,17 +83,21 @@ const css = `
 .brand{position:absolute;top:${px(54)}px;left:${px(54)}px;font-weight:600;font-size:${px(30)}px;letter-spacing:.22em;text-transform:uppercase;color:${t.ink}}
 .mask{overflow:hidden}
 .pc{position:absolute;top:${Math.round(rowY - chh / 2)}px;width:${cw}px;height:${chh}px;border-radius:${px(28)}px;background:${t.ink};overflow:hidden;box-shadow:0 ${px(30)}px ${px(70)}px rgba(0,0,0,.45);transform-origin:50% 100%}
-.pc .im{position:absolute;left:0;right:0;top:0;height:72%;background:${t.panel} center/cover no-repeat}
+.pc .im{position:absolute;left:0;right:0;top:0;height:72%;background:${t.panel} center/contain no-repeat}
 .pc .tx{position:absolute;left:0;right:0;bottom:0;height:28%;padding:${Math.round(cw * 0.05)}px ${Math.round(cw * 0.07)}px;color:${t.bg};display:flex;flex-direction:column;justify-content:center}
 .was{position:relative;display:inline-block;opacity:.6;margin-right:${Math.round(cw * 0.04)}px}
 .was i{position:absolute;left:-4%;right:-4%;top:50%;height:${Math.max(3, Math.round(cw * 0.012))}px;background:${t.accent};transform:scaleX(0);transform-origin:left center}
-.tag{position:absolute;right:${Math.round(cw * 0.05)}px;top:${Math.round(cw * 0.05)}px;width:${Math.round(cw * 0.3)}px;height:${Math.round(cw * 0.3)}px;border-radius:50%;background:${t.accent};color:${t.accentInk};display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:.9}
-.cta{display:inline-block;background:${t.accent};color:${t.accentInk};font-weight:700;font-size:${px(56)}px;padding:${px(22)}px ${px(56)}px;border-radius:${px(999)}px}`;
-const card = (it, i, src) => { const p = prices[i]; const nm = fit(it.name, cw * 0.86, Math.round(cw * 0.12), 0.57); return `<div id="pc${i}" class="pc" style="left:${Math.round(W / 2 - cw / 2)}px">
+.tag{position:absolute;right:${Math.round(cw * 0.035)}px;bottom:${Math.round(cw * 0.08)}px;width:${Math.round(cw * 0.24)}px;height:${Math.round(cw * 0.24)}px;border-radius:50%;background:${t.accent};color:${t.accentInk};display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:.9}
+.cta{display:inline-block;background:${t.accent};color:${t.accentInk};font-weight:700;font-size:${px(portrait ? 56 : 44)}px;padding:${px(portrait ? 22 : 15)}px ${px(56)}px;border-radius:${px(999)}px}`;
+const card = (it, i, src) => {
+  const p = prices[i];
+  const nm = Math.floor(Math.min(cw * 0.115, cw * 0.64 / (width(it.name) * 0.58)));
+  const saving = p.framing === 'percent' ? p.percent + '%' : $(p.save);
+  return `<div id="pc${i}" class="pc" style="left:${Math.round(W / 2 - cw / 2)}px">
   <div class="im" style="background-image:url('${src(it.image)}')"></div>
-  <div id="tg${i}" class="tag d" style="font-size:${Math.round(cw * 0.1)}px">${p.framing === 'percent' ? `${p.percent}%` : esc($(p.save).replace(/\.00$/, ''))}<span style="font-size:${Math.round(cw * 0.05)}px">${esc(L.off)}</span></div>
+  <div id="tg${i}" class="tag d" style="font-size:${fit(saving, cw * 0.2, Math.round(cw * 0.078))}px">${esc(saving)}<span style="margin-top:.15em;font-size:${Math.round(cw * 0.043)}px">${esc(L.off)}</span></div>
   <div class="tx"><div class="d" style="font-size:${nm}px">${esc(it.name)}</div>
-  <div style="margin-top:${Math.round(cw * 0.02)}px;display:flex;align-items:baseline"><span class="was" style="font-size:${fit($(p.was), cw * 0.32, Math.round(cw * 0.075), 0.6)}px">${esc($(p.was))}<i id="st${i}"></i></span><span class="d" style="font-size:${fit($(p.now), cw * 0.5, Math.round(cw * 0.15), 0.55)}px;color:${t.accent === '#ffffff' ? t.bg : t.accent}">${esc($(p.now))}</span></div></div>
+  <div style="margin-top:${Math.round(cw * 0.02)}px;display:flex;align-items:baseline"><span class="was" style="font-size:${fit($(p.was), cw * 0.23, Math.round(cw * 0.073), 0.6)}px">${esc($(p.was))}<i id="st${i}"></i></span><span class="d" style="font-size:${fit($(p.now), cw * 0.37, Math.round(cw * 0.135), 0.55)}px;color:${t.accent === '#ffffff' ? t.bg : t.accent}">${esc($(p.now))}</span></div></div>
 </div>`; };
 const words = [data.occasion, data.title, data.occasion].map((w, i) => `<div id="wd${i}" class="word d" style="top:${Math.round(H * (0.12 + i * 0.32))}px">${esc(`${w} · `.repeat(4))}</div>`).join('');
 const body = src => `<div id="bg"></div>${words}<div id="floor"></div>
@@ -105,8 +109,8 @@ const body = src => `<div id="bg"></div>${words}<div id="floor"></div>
   <div class="mask" style="height:${Math.round(titleSize * 0.92)}px;margin-top:${px(6)}px"><div id="title" class="d" style="font-size:${titleSize}px;white-space:nowrap">${esc(data.title)}</div></div>
 </div>
 <div id="count" class="d" style="position:absolute;left:0;right:0;top:${Math.round(rowY + chh * 0.56)}px;text-align:center;font-size:${px(56)}px;color:${t.ink};opacity:0">${items.map((_, i) => `<span id="cn${i}" style="position:absolute;left:0;right:0;opacity:0">${String(i + 1).padStart(2, '0')} / ${String(n).padStart(2, '0')}</span>`).join('')}</div>
-<div id="end" style="position:absolute;left:0;right:0;top:${Math.round(rowY + chh * (portrait ? 0.45 : 0.3) + px(16))}px;text-align:center;color:${t.ink};opacity:0">
-  ${data.code ? `<div class="d" style="display:inline-block;font-size:${px(64)}px;border:${px(5)}px dashed ${t.ink};border-radius:${px(18)}px;padding:${px(10)}px ${px(32)}px ${px(2)}px">${esc(L.useCode)} ${esc(data.code)}</div>` : ''}
+<div id="end" style="position:absolute;left:0;right:0;top:${Math.round(rowY + chh * (portrait ? 0.5 : 0.15))}px;text-align:center;color:${t.ink};opacity:0">
+  ${data.code ? `<div class="d" style="display:inline-block;font-size:${px(portrait ? 64 : 48)}px;border:${px(5)}px dashed ${t.ink};border-radius:${px(18)}px;padding:${px(10)}px ${px(32)}px ${px(2)}px">${esc(L.useCode)} ${esc(data.code)}</div>` : ''}
   ${data.deadline ? `<div style="margin-top:${px(14)}px;font-size:${px(36)}px;font-weight:600;opacity:.85">${esc(data.deadline.label)}</div>` : ''}
   <div><div id="cta" class="cta" style="margin-top:${px(24)}px">${esc(data.cta)}</div></div>${data.url ? `<div style="margin-top:${px(12)}px;font-size:${px(34)}px;opacity:.8;font-weight:600">${esc(data.url)}</div>` : ''}
 </div>
@@ -137,8 +141,8 @@ tl.fromTo('#title',{yPercent:110},{yPercent:0,duration:.55,ease:'power4.out'},0.
 tl.fromTo('#count',{opacity:0},{opacity:.9,duration:.3},${f(INTRO)});
 ${focus}// pull back to the whole shelf
 tl.to('#count',{opacity:0,duration:.2},${f(endAt - 0.3)});
-${(() => { const fs = Math.min(1, (W * 0.92) / (n * cw * 0.62 + cw * 0.4)); return items.map((_, j) => { const k = j - (n - 1) / 2; return `tl.to('#pc${j}',{x:${Math.round(k * cw * 0.62 * fs)},y:${Math.round(Math.abs(k) * cw * 0.06 * fs - chh * (portrait ? 0.08 : 0.24))},scale:${(fs * 0.92).toFixed(3)},rotationY:0,rotation:${(k * 5).toFixed(1)},opacity:1,zIndex:${20 + j},filter:'brightness(1)',duration:.7,ease:'back.out(1.2)'},${f(endAt - 0.3 + j * 0.04)});`; }).join('\n'); })()}
-tl.to('#head',{y:${-px(20)},duration:.5},${f(endAt - 0.3)});
+${(() => { const fs = Math.min(1, (W * 0.92) / (n * cw * 0.62 + cw * 0.4)); return items.map((_, j) => { const k = j - (n - 1) / 2; return `tl.to('#pc${j}',{x:${Math.round(k * cw * 0.62 * fs)},y:${Math.round(Math.abs(k) * cw * 0.06 * fs - chh * (portrait ? 0.08 : 0.45))},scale:${(fs * 0.92).toFixed(3)},rotationY:0,rotation:${(k * 5).toFixed(1)},opacity:1,zIndex:${20 + j},filter:'brightness(1)',duration:.7,ease:'back.out(1.2)'},${f(endAt - 0.3 + j * 0.04)});`; }).join('\n'); })()}
+tl.to('#head',{y:${-px(20)},opacity:${portrait ? 1 : 0},duration:.4},${f(endAt - 0.3)});
 tl.fromTo('#end',{opacity:0,y:${px(40)}},{opacity:1,y:0,duration:.45,ease:'power3.out'},${f(endAt + 0.2)});
 tl.fromTo('#cta',{scale:.6},{scale:1,duration:.4,ease:'back.out(2)'},${f(endAt + 0.4)});
 tl.to('#row',{rotation:1.5,duration:${f(END - 0.4)},ease:'none'},${f(endAt + 0.4)});

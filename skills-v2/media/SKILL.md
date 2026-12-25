@@ -27,13 +27,13 @@ Produce verified, independently saved image, video, audio, and 3D assets with st
 
 ## 2. Core workflow (80% path)
 
-1. **Plan concise asset specs:** Lock exact deliverable count, aspect ratio/resolution, duration, format (`PNG`/`WebP`, `MP4`, `MP3`/`WAV`, `GLB`), and visual/audio continuity anchors before calling generation.
+1. **Plan the requested files.** Match count, format, framing, duration and continuity. For one line of speech, choose one voice and one take unless alternatives are requested. Keep acting directions out of the spoken text. For a package shot or detail crop, prefer the source pixels. Use an attached product workflow for the requested subset.
 2. **Maintain cross-turn & cross-asset continuity:** When extending a prior turn's style or editing a user attachment, pass the approved image as reference and explicitly lock preserved elements (character face/outfit, transparent glass/bottle geometry, brand text, first-frame vehicle details).
 3. **Execute, await in batch & inspect honestly:**
    - Submit independent parallel image/audio/video/3D generations concurrently with stable unique request IDs (use dry-run quotes when confirming pricing or inputs before spend).
    - Await submitted jobs together in batch (`wait_all`), and recover/cancel cleanly via job management without re-billing on uncertain outcomes—never treat queued or running jobs as completed assets.
    - Visually or structurally verify every generated asset (non-empty file, clean edges/transparency for cutouts, legible preserved text on poster edits, valid watertight `.glb` for 3D props, audible voice/SFX match) before handoff.
-   - Report exact saved deliverables concisely in the user's language without naming internal tools or credentials.
+   - Reconcile requested files with independently retrievable results. Present the verified versions using returned identifiers. Keep drafts and masks internal. If a file is missing, recover that file only and report any remaining gap.
 
 ## 3. Hard pre-read triggers for Tier-3 references (20% specialized branches)
 

@@ -85,6 +85,21 @@ test('sale prices are computed in whole cents', async t => {
   assert.match(check.stdout, /\$2\.01 → \$1\.01 \(50% off, save \$1\)/);
 });
 
+test('sale countdown derives a missing display date from the event in its own time zone', async t => {
+  const root = await isolated(t);
+  const input = path.join(root, 'countdown.json');
+  const out = path.join(root, 'film');
+  const data = JSON.parse(await readFile('tests/fixtures/holiday-sale/countdown.json', 'utf8'));
+  data.postAt = '2027-01-01T21:00:00Z';
+  data.target = { date: '2027-01-03T01:30:00+08:00' };
+  await writeFile(input, JSON.stringify(data));
+  const build = spawnSync(process.execPath, ['library/skills/openmotion-sale-countdown/scripts/build.mjs', input, out], { encoding: 'utf8' });
+  assert.equal(build.status, 0, build.stderr);
+  const film = await readFile(path.join(out, 'compositions/film.html'), 'utf8');
+  assert.ok(film.includes('2027-01-03 01:30:00 +08:00'));
+  assert.ok(!film.includes('2027-01-01'));
+});
+
 test('the three holiday-sale Skills ship identical film.mjs helpers', async () => {
   const copies = await Promise.all(['promo', 'countdown', 'carousel'].map(name => readFile(`library/skills/openmotion-sale-${name}/scripts/film.mjs`, 'utf8')));
   assert.equal(copies[1], copies[0], 'openmotion-sale-countdown/scripts/film.mjs differs from the canonical openmotion-sale-promo copy');

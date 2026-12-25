@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { preparePilotAttachments } from '../../gateway/cloud/pilot/attachments.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { PAT_SCOPES } from '../../src/contracts/auth.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
 import { PILOT_RESERVED_MEDIA_TOOL_NAMES, PILOT_TURN_TOOL_NAMES, pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
+import { loadLibrarySkills } from '../../shared/library-skill-catalog.ts';
 import { designCatalog } from '../../shared/design-catalog.ts';
 import { evaluateKernelGates } from '../../shared/opendesign-kernel-tools.ts';
 import { KERNEL_GATE_LIMITS } from '../../shared/registries/types.ts';
@@ -263,6 +265,63 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
       Array.isArray(props3d.models) && props3d.models.some((item: any) => item.id === 'opengame-kits:vehicles/drift_coupe'),
       `Expected built-in opengame-kits drift_coupe in models_3d search: ${JSON.stringify(props3d)}`,
     );
+  });
+
+  it('opens selected Design and Motion skills using the lookup handed to Pilot', async () => {
+    const motion = new Map((await loadLibrarySkills(undefined, false)).map(skill => [skill.id, skill]));
+    const unexpected = async () => assert.fail('expected a direct skill lookup');
+    const dispatcher = new McpToolDispatcher(makeStatelessCloudConfig(), {
+      catalog: {
+        listTemplates: unexpected,
+        getTemplate: unexpected,
+        listSkills: unexpected,
+        async getSkill(_auth, args) {
+          const entry = motion.get(String(args.skillId));
+          assert.ok(entry);
+          return { id: entry.id, instructions: entry.instructions };
+        },
+      },
+    });
+    const ctx = { auth: makePilotAuth(), supportsMcpAppsUi: false };
+    const catalog = designCatalog();
+    for (const [kind, id] of [
+      ['design-skill', 'ecommerce-image-workflow'],
+      ['design-skill', 'card-xiaohongshu'],
+      ['skill', 'openmotion-sale-carousel'],
+      ['skill', 'openmotion-sale-countdown'],
+    ] as const) {
+      const prepared = await preparePilotAttachments([{ kind, id, title: 'Old' }], {
+        upload: async () => null,
+        screenshot: async () => null,
+        hasGame: async () => false,
+        copyToGame: async () => {},
+        catalogEntry: async (type, key) => {
+          const found = type === 'design-skill' ? catalog.skill(key) : motion.get(key);
+          return found ? { title: found.title } : null;
+        },
+      });
+      assert.ok(prepared);
+      const { text } = await prepared.handOver({ showImages: false });
+      const [{ catalogLookup }] = JSON.parse(text.split('\n').slice(1, -1).join('\n'));
+      const result = await dispatcher.dispatch('opendesign_catalog', catalogLookup, ctx);
+      assert.notEqual(result.isError, true);
+      if (kind === 'skill') {
+        assert.equal(result.structuredContent?.studio, 'motion');
+        assert.equal(result.structuredContent?.id, id);
+        assert.ok(result.structuredContent?.instructions);
+        continue;
+      }
+      const { skill } = result.structuredContent as { skill: { id: string; content: string; references: string[] } };
+      assert.equal(skill.id, id);
+      assert.equal(skill.content, catalog.skill(id)?.content);
+      if (id === 'ecommerce-image-workflow') {
+        const referencePath = 'references/composition.md';
+        assert.ok(skill.references.includes(referencePath));
+        const ref = await dispatcher.dispatch('opendesign_catalog', { ...catalogLookup, referencePath }, ctx);
+        assert.notEqual(ref.isError, true);
+        assert.equal(ref.structuredContent?.content, catalog.skillReference(id, referencePath));
+      }
+    }
   });
 
   it('serves the game skill and its references only on request when no Prism package is bound', async () => {

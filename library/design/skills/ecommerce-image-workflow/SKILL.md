@@ -2,11 +2,15 @@
 name: ecommerce-image-workflow
 en_name: "Ecommerce Image Workflow"
 description: |
-  Reference-product ecommerce image workflow for generating a compact set
-  of product-faithful main, feature, and lifestyle images from real product
-  reference photos. V1 requires uploaded product imagery and intentionally
-  defers brief-only concept generation and platform-specific batch exports.
+  Use an uploaded product photo for a white packshot, detail crop, lifestyle
+  composite, aspect variants, or a coordinated three-image listing set.
+  Keep the original product intact. For an isolated transparent file use the cutout workflow.
 triggers:
+  - "商品白底图"
+  - "商品细节特写"
+  - "商品换场景"
+  - "商品多尺寸适配"
+  - "电商套图"
   - "ecommerce product images"
   - "product image set"
   - "product photography workflow"
@@ -36,224 +40,58 @@ od:
 
 # Ecommerce Image Workflow
 
-Create a compact ecommerce image set from real product reference imagery.
-This V1 skill is intentionally narrow: it supports **reference-product mode
-only**. If the user only describes a product and does not provide a product
-photo, ask for one and stop. Do not create a brief-only concept product in
-this version.
+Work from one real product. Use only the current attachments or assets the user
+selected. If the product is missing or ambiguous, ask for the photo or the
+intended item. Identify which reference defines the product and which only
+illustrates styling. Never replace the former with the latter.
 
-## Resource map
+## Choose the requested output
 
-```text
-ecommerce-image-workflow/
-|-- SKILL.md
-|-- example.html
-`-- references/
-    `-- checklist.md
-```
+An explicit count, aspect, pixel size or named subset wins. A listing **set**
+defaults to main + feature + lifestyle. A single shot never starts the full set.
 
-## What this skill produces
+| Request | Default | Composition |
+| --- | --- | --- |
+| White packshot | One square | Fit the full silhouette and accessories on white. Leave breathing room. |
+| Feature | One 4:5 | Crop the actual part, including enough of its join to explain how it works. |
+| Lifestyle | One 4:5 | Match the camera height and light to the product. Choose a setting that explains its use. |
+| Reframe | One per requested size | Fit the same source into each canvas. Preserve required marks and keep text inside margins. |
 
-By default, generate three ecommerce-ready image assets for one product:
+Resolve any explicit placement or dimensions first. Use the project aspect
+when the user wants a common ratio. If no sizes are given for reframing,
+ask which placements to support. Never invent a marketplace approval.
 
-1. **Main image** - clean product-first packshot on white or soft neutral
-   background.
-2. **Feature image** - one selling point shown clearly with controlled callout
-   space, without relying on tiny unreadable in-image text.
-3. **Lifestyle image** - product shown in a plausible use context while keeping
-   the product faithful to the reference.
+## Preserve the product
 
-Also create:
+1. Inspect the original at detail size. Track the silhouette, moving parts,
+   label typography, color and included items. Copy facts only from the brief
+   and legible packaging. Do not infer ingredients, efficacy, dimensions,
+   discounts, deadlines or certification from the category.
+2. Prefer crops and compositing over generation. Use the original pixels for a
+   detail. If the requested angle or part is hidden, request a close-up. For a
+   clean cutout use its existing alpha. Otherwise obtain a registered mask or a
+   user-approved isolation before changing the background. Check both light and
+   dark edges. A changed subject is not an acceptable mask.
+3. For a new scene, reuse an approved plate or generate **only the empty set**
+   with the active host's media capability and applicable consent. Match light,
+   perspective, space and support plane. Place any contact shadow on the plate
+   behind the product. Composite the original foreground once. Verify the base
+   touches the surface. Never use another generated product as the next reference.
+4. Use [local pixel operations](references/composition.md) when available.
+   If isolation cannot preserve transparent edges or exact labels, report the
+   affected shot and request a clean reference. Do not silently redraw it.
 
-- `image-manifest.json` describing reference inputs, slots, prompts, outputs,
-  aspect ratios, and fidelity notes.
-- `ecommerce-gallery.html` as a small preview gallery linking the generated
-  files and summarizing the image roles.
+## Deliver
 
-## Input contract
+Run the [checklist](references/checklist.md). Save distinct PNGs in the host's
+deliverable location, one per requested shot or size. Keep masks, attempts and
+plates out of the final selection. Reopen each file and present the actual saved
+assets. Report partial output by name and recover only missing or rejected shots
+within the original authorization. Never retry an uncertain paid job as a new one.
 
-Required:
-
-- At least one uploaded product reference image in the active project.
-
-Ask only for missing essentials:
-
-- Product name or short label if it is not obvious.
-- Main selling point if the feature image cannot be inferred safely.
-- Target marketplace or aspect only if the user asks for platform-specific
-  framing.
-
-Do not ask broad discovery questions. Keep the workflow moving.
-
-## Workflow
-
-### Step 0 - Confirm reference-product mode
-
-Before planning, verify that the current project includes a real product
-reference image.
-
-If no product image is available, reply:
-
-> Please upload at least one product reference image first. This V1 workflow
-> preserves a real product from reference photos; brief-only concept generation
-> is deferred to a later version.
-
-Then stop.
-
-### Step 1 - Extract product identity anchors
-
-Inspect the reference image and write a short internal identity lock:
-
-- Product category and form factor.
-- Shape and silhouette.
-- Primary colors and materials.
-- Logo, label, pattern, fasteners, ports, straps, handles, or other fixed
-  details.
-- Scale cues and proportions.
-- What must not change.
-
-Use these anchors in every generation prompt.
-
-### Step 2 - Build a three-slot shot plan
-
-Create a compact shot plan before dispatch:
-
-| Slot | Default aspect | Goal |
-|---|---:|---|
-| main | 1:1 | Product-first marketplace image on white or soft neutral background |
-| feature | 4:5 | One clear selling point with close-up detail or simple callout space |
-| lifestyle | 4:5 | Realistic use context with the product still visually faithful |
-
-If the project metadata provides `imageAspect`, use it when the user expects a
-single aspect across the set. Otherwise use the slot defaults above.
-
-### Step 3 - Compose prompts with a fidelity lock
-
-Every prompt must include this product fidelity instruction near the top:
-
-```text
-Preserve the exact product identity from the reference image: shape,
-silhouette, color, material, logo/label placement, visible construction
-details, and proportions. Do not redesign the product. Do not add, remove,
-or relocate product features.
-```
-
-Then add slot-specific instructions:
-
-#### Main image prompt
-
-- Product centered and fully visible.
-- White, off-white, or very light grey background.
-- Soft studio lighting with clean shadow.
-- No props unless the user asked for them.
-- No in-frame marketing text.
-
-#### Feature image prompt
-
-- Focus on one user-provided or safely inferred feature.
-- Use close-up composition, cutaway-style crop, or clean negative space for
-  later designer-added labels.
-- Keep the product visually balanced in the frame. If no explicit callout
-  structure is being generated, center the product. If label space is needed,
-  offset the product only slightly and make the empty space feel intentional.
-- Do not invent certifications, performance numbers, materials, or claims.
-- Avoid tiny rendered text; leave label space instead.
-
-#### Lifestyle image prompt
-
-- Use a realistic environment matched to the product category.
-- Keep the product the focal point.
-- Show human interaction only if it helps explain use and does not obscure the
-  product.
-- Preserve product scale and structure.
-
-### Step 4 - Dispatch through the active host media capability
-
-Use the active host's multimodal image-generation capability rather than calling external provider REST endpoints directly.
-
-For each slot (`main`, `feature`, `lifestyle`):
-
-1. Pass the uploaded product reference image (`assets/...` or attached reference path), the target aspect ratio (`1:1` for `main`, `4:5` for `feature` and `lifestyle`, or the user's requested aspect), and the full slot prompt with the product fidelity lock at the top.
-2. Save each generated image into the active project as `<product-slug>-<slot>.png` (for example under `assets/`) and verify the image renders cleanly without distorting product geometry or packaging labels.
-3. Record each verified filename in `image-manifest.json`.
-
-If the active image capability cannot accept reference images, stop and tell the
-user that this workflow needs a reference-capable image generation path for
-product fidelity.
-
-### Step 5 - Write `image-manifest.json`
-
-After generation, create a project file named `image-manifest.json`:
-
-```json
-{
-  "workflow": "ecommerce-image-workflow",
-  "mode": "reference-product",
-  "productName": "Example product",
-  "referenceImages": ["reference-product.png"],
-  "fidelityNotes": [
-    "Preserve product identity, color, material, construction, and proportions.",
-    "Do not treat these outputs as platform-compliance proof without human review."
-  ],
-  "slots": [
-    {
-      "id": "main",
-      "role": "marketplace packshot",
-      "aspect": "1:1",
-      "output": "example-product-main.png",
-      "promptSummary": "Centered product-first packshot on a clean neutral background."
-    },
-    {
-      "id": "feature",
-      "role": "single feature highlight",
-      "aspect": "4:5",
-      "output": "example-product-feature.png",
-      "promptSummary": "Close-up or negative-space composition for one verified selling point."
-    },
-    {
-      "id": "lifestyle",
-      "role": "usage context",
-      "aspect": "4:5",
-      "output": "example-product-lifestyle.png",
-      "promptSummary": "Realistic scene with the product as the focal point."
-    }
-  ]
-}
-```
-
-Keep the manifest honest. If a detail is unknown, write `null` or a short note
-instead of inventing claims.
-
-### Step 6 - Write `ecommerce-gallery.html`
-
-Create a simple single-file HTML gallery that:
-
-- Shows the reference image first.
-- Shows the three generated slots with their role names.
-- Lists product-fidelity notes.
-- Links to `image-manifest.json`.
-- Uses system fonts and local project files only; no CDN imports.
-
-### Step 7 - Hand off
-
-Reply with:
-
-- The generated filenames.
-- A one-sentence summary of the fidelity lock used.
-- A reminder that marketplace-specific compliance, final text overlays, and
-  claim/legal review remain human review steps.
-
-Do not emit an `<artifact>` tag.
-
-## Hard rules
-
-- V1 requires real product reference imagery. No brief-only concept products.
-- One product per run.
-- Default to exactly three slots: main, feature, lifestyle.
-- Preserve the product; do not redesign it.
-- Do not invent claims, certifications, measurements, ingredients, or
-  performance data.
-- Use the active host's multimodal image-generation capability; do not call
-  raw external provider REST endpoints directly.
-- Always create `image-manifest.json` after generation.
-- Run `references/checklist.md` before handoff.
+For a full listing set in a design project, keep its local project files
+unless the user wants images only. Save `image-manifest.json` with workflow,
+mode, productName, referenceImages, fidelityNotes and ordered slots (id, role,
+aspect, output, promptSummary). Use null for missing facts. Link it and the
+verified images from `ecommerce-gallery.html`, original first. Keep project
+files out of the image count. Standalone images need no project or gallery.

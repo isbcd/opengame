@@ -34,8 +34,12 @@ const mode = data.mode || 'starts';
 if (!['starts', 'ends'].includes(mode)) errors.push('mode must be "starts" (counting down to the sale) or "ends" (last hours of the sale)');
 if (!validISO(data.postAt || '')) errors.push('postAt is required: the ISO date-time with offset when the video goes live, e.g. 2026-11-20T09:00:00-05:00');
 if (!validISO(data.target?.date || '')) errors.push('target.date must be an ISO date-time with an offset: when the sale starts (mode starts) or ends (mode ends)');
-if (!data.target?.label) errors.push('target.label is required, e.g. "Fri, Nov 27 · 12:00 am ET"');
-else if (width(data.target.label) > 34) errors.push(`target.label is ${width(data.target.label)} characters; keep it under 34`);
+else if (data.target.label == null) {
+  // Keep the event's calendar date and offset even when the render host is in another zone.
+  data.target.label = String(data.target.date).replace('T', ' ').replace(/(Z|[+-]\d{2}:\d{2})$/, ' $1');
+} else if (typeof data.target.label !== 'string' || !data.target.label.trim() || width(data.target.label) > 34) {
+  errors.push('target.label must be 1–34 characters when provided');
+}
 let unit = null, value = null;
 if (validISO(data.postAt || '') && validISO(data.target?.date || '')) {
   const ms = parseDate(data.target.date) - parseDate(data.postAt);
@@ -96,7 +100,7 @@ const reel = steps.map(v => `<div style="height:${rowH}px;line-height:${rowH}px"
 const prods = images.length ? images : [];
 const body = src => `<div id="bg"></div><div id="spot"></div>
 <div id="numwrap" style="position:absolute;left:0;right:0;top:${Math.round(numY - rowH / 2)}px;height:${rowH}px;text-align:center" class="mask">
-  <div id="reel" class="d" style="font-size:${numSize}px;color:transparent;background:linear-gradient(180deg,${t.ink} 0%,${t.ink} 45%,${t.ink}00 100%);-webkit-background-clip:text;background-clip:text">${reel}</div>
+  <div id="reel" class="d" style="font-size:${numSize}px;color:${t.accent}">${reel}</div>
 </div>
 <div id="sweep"></div>
 <div id="floor"></div>
@@ -107,20 +111,21 @@ ${prods.map((im, i) => `<div id="pr${i}" class="prod" style="background-image:ur
   <div class="mask" style="height:${Math.round(occSize * 0.92)}px;margin-top:${px(12)}px"><div id="occ" class="d" style="font-size:${occSize}px;white-space:nowrap">${esc(data.occasion)}</div></div>
   <div id="kick" style="margin-top:${px(10)}px;font-size:${px(34)}px;letter-spacing:.32em;text-transform:uppercase;font-weight:600;color:${t.accent}">${esc(L[mode])}</div>
 </div>
-<div id="unit" style="position:absolute;left:0;right:0;top:${Math.round(prodY + prodW * 0.5 + px(10))}px;text-align:center"><span class="pill d" style="font-size:${px(wide ? 56 : 64)}px">${esc(L[unit])} ${esc(L.left)}</span></div>
+<div id="unit" style="position:absolute;left:0;right:0;top:${Math.round(prodY + prodW * 0.5 + px(10))}px;text-align:center"><span class="pill d" style="font-size:${px(wide ? 56 : 64)}px">${prods.length ? value + ' ' : ''}${esc(L[unit])} ${esc(L.left)}</span></div>
 ${(() => {
-  const tw = portrait ? W * 0.84 : W * 0.44;
+  const centered = !prods.length;
+  const tw = centered || portrait ? W * 0.84 : W * 0.44;
   const dateSize = fit(data.target.label, tw, px(52), 0.55), tsz = data.teaser ? fit(data.teaser, tw, px(wide ? 120 : 140), 0.57) : 0;
-  return `<div id="dt" style="opacity:0;position:absolute;${portrait ? `left:0;right:0;top:${Math.round(prodY + prodW * 0.5 - px(10))}px;text-align:center` : `left:${Math.round(W * 0.5)}px;width:${Math.round(W * 0.44)}px;top:${Math.round(H * 0.4)}px;text-align:left`};color:${t.ink}">
+  return `<div id="dt" style="opacity:0;position:absolute;${centered ? `left:8%;right:8%;top:55%;transform:translateY(-50%);text-align:center` : portrait ? `left:0;right:0;top:${Math.round(prodY + prodW * 0.5 - px(10))}px;text-align:center` : `left:${Math.round(W * 0.5)}px;width:${Math.round(W * 0.44)}px;top:${Math.round(H * 0.4)}px;text-align:left`};color:${t.ink}">
   <div id="date" style="font-size:${dateSize}px;font-weight:600">${esc(data.target.label)}</div>
   ${data.teaser ? `<div class="mask"><div id="teaser" class="d" style="margin-top:${px(10)}px;font-size:${tsz}px">${esc(data.teaser)}</div></div>` : ''}
-  <div><div id="cta" class="cta" style="margin-top:${px(26)}px;font-size:${fit(data.cta, portrait ? W * 0.7 : W * 0.36, px(52), 0.55)}px">${esc(data.cta)}</div></div>
+  <div><div id="cta" class="cta" style="margin-top:${px(26)}px;font-size:${fit(data.cta, centered || portrait ? W * 0.7 : W * 0.36, px(52), 0.55)}px">${esc(data.cta)}</div></div>
   ${data.url ? `<div id="url" style="margin-top:${px(14)}px;font-size:${px(34)}px;font-weight:600;opacity:.8">${esc(data.url)}</div>` : ''}
 </div>`; })()}
 ${noCredit ? '' : credit(t, px(24)).replace('opacity:.72', 'opacity:0')}`;
 
 const f = v => v.toFixed(2);
-const stepDur = (B.date - 0.9 - B.roll) / Math.max(1, steps.length - 1);
+const stepDur = (B.date - 1.8 - B.roll) / Math.max(1, steps.length - 1);
 let rollJs = '';
 steps.forEach((_, i) => { if (i) rollJs += `tl.to('#reel',{y:${-i * rowH},duration:${f(Math.min(0.32, stepDur * 0.8))},ease:'power3.inOut'},${f(B.roll + 0.3 + (i - 1) * stepDur)});\n`; });
 // Products take turns in front of the number: each one pops in, floats, and hands over to the next.
@@ -140,12 +145,12 @@ tl.fromTo('#spot',{rotation:-8,transformOrigin:'50% 0%'},{rotation:8,duration:${
 tl.fromTo('#occ',{yPercent:110},{yPercent:0,duration:.55,ease:'power4.out'},0.1);
 tl.fromTo('#kick',{opacity:0,y:${px(16)}},{opacity:1,y:0,duration:.4},0.35);
 tl.fromTo('#numwrap',{opacity:0,scale:1.25},{opacity:1,scale:1,duration:.7,ease:'power3.out'},0.2);
-${rollJs}tl.fromTo('#unit',{opacity:0,y:${px(30)}},{opacity:1,y:0,duration:.4,ease:'back.out(2)'},${f(B.roll + 0.2)});
+${rollJs}tl.fromTo('#unit',{opacity:0,y:${px(30)}},{opacity:1,y:0,duration:.4,ease:'back.out(2)'},${f(B.date - 1.5)});
 ${[0, 1, 2].map(k => `tl.fromTo('#sweep',{left:'-30%'},{left:'120%',duration:.9,ease:'power2.inOut'},${f(0.6 + k * 2.6)});`).join('\n')}
 ${prodJs}
 tl.fromTo('#numwrap',{scale:1},{scale:1.06,duration:.15,yoyo:true,repeat:1},${f(B.date - 0.95)});
 tl.to('#unit',{opacity:0,duration:.25},${f(B.date - 0.25)});
-tl.to('#numwrap',{opacity:.18,duration:.5},${f(B.date - 0.2)});
+tl.to('#numwrap',{opacity:${prods.length ? 0.18 : 0.06},duration:.5},${f(B.date - 0.2)});
 ${!portrait && prods.length ? `tl.to('#pr${prods.length - 1}',{x:${-Math.round(W * (wide ? 0.22 : 0.25))},scale:${wide ? 1 : 0.78},duration:.6,ease:'power3.inOut'},${f(B.date - 0.25)});\ntl.to('#floor',{x:${-Math.round(W * 0.22)},duration:.6,ease:'power3.inOut'},${f(B.date - 0.25)});` : ''}
 tl.set('#dt',{opacity:1},${f(B.date - 0.01)});
 tl.fromTo('#date',{opacity:0,y:${px(24)}},{opacity:1,y:0,duration:.4,ease:'power3.out'},${f(B.date)});

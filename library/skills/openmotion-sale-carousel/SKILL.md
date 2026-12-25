@@ -10,10 +10,9 @@ description: >-
 
 # OpenMotion · Sale Carousel
 
-An OpenMotion Skill. The shop's brand leads the film and its colour can replace the accent; the end
-card carries a small "Made with OpenMotion" sign-off (`--no-credit` removes it).
+Use the shop's own brand and accent color when provided.
 
-Give a short list of products, get one reel that walks through them: 1.5 s title, 1.8 s per product,
+Give a short list of products, get one reel that walks through them: 1.4 s title, 1.7 s per product,
 2.9 s end shot (12.8 s for five products, 16.2 s for seven). Every price on screen is computed from the
 regular price and the discount, so a batch of cards never shows a mistyped number.
 
@@ -21,15 +20,38 @@ regular price and the discount, so a batch of cards never shows a mistyped numbe
 
 A coverflow, not slides: the focused product card sits forward and large while its neighbours turn away in 3D and dim; each switch swings the whole row, the old price is struck and the discount tag pops. At the end every card fans into an arc above the code and call to action. Outlined title text drifts behind. Display type is Anton, shipped with the Skill (SIL OFL).
 
-## 1. Collect the products
+## Collect the products
 
-Ask for 3–7 products with a real photo, name, regular price and **one** of percent off / amount off /
+Use 3–7 products with a real photo, name, regular price and **one** of percent off / amount off /
 sale price each, plus the occasion, a title ("Gifts under $100"), and optionally a code, a deadline and
-a short URL. Use the shop's own photos; ask before generating any image with `openmotion_media_use`
-then `openmotion_assets_use`, and get consent before paid generation. Keep the title honest: a "under
+a short URL. Use the shop's own photos. Ask only for missing essentials. Keep the title honest: an "under
 $100" title needs every sale price under 100.
 
-## 2. Write carousel.json and check it
+## Cloud delivery
+
+When running from the cloud catalog, use the host's **video** workflow.
+Use only this turn's selected assets and current project, or create a fresh
+project. Never search neighboring projects for examples, source files or exports.
+Skip the local CLI and installation steps. Use the host's supported composition
+and export tools. Respect the requested length, aspect, language and silence.
+
+Bind each source photo to its name, currency and original price before sorting.
+Accept one explicit final price, percentage off, or flat reduction per item.
+Compute in minor currency units and sort whole cards by the requested key.
+Use the full photo without cropping or redrawing packaging. Check the price
+pair against the photo at each hold, then verify the exact code on the end card.
+A campaign name does not authorize a deadline. Omit unstated dates, urgency,
+extra offers, product claims, ingredients, links and codes.
+
+Verify the export job's own playable result and present that saved file.
+If it is still pending, report that state and reuse its job ID for follow-up.
+Do not start duplicate jobs or delay delivery for optional variants.
+
+## Local installation only
+
+Use `--no-credit` to omit the default OpenMotion sign-off.
+
+### Write carousel.json and check it
 
 Use the [schema](references/schema.md), then:
 
@@ -41,7 +63,7 @@ The check refuses fewer than 3 or more than 7 products, a product without a phot
 do not add up, a malformed code, a deadline already past `postDate`, and text too long to fit. It
 prints each computed price; read them back to the user.
 
-## 3. Generate and render
+### Generate and render
 
 ```sh
 node scripts/build.mjs carousel.json out/ [--aspect 9:16] [--no-credit]
@@ -63,7 +85,7 @@ The generator uses the GSAP and Geist font installed with OpenMotion; when this 
 its own, set `OPENMOTION_HOME` to the OpenMotion checkout or run `npm install gsap`. In OpenMotion,
 import or open `out/` as a project and continue through the usual editor preview and export.
 
-## 4. Review
+### Review
 
 Walk [references/review.md](references/review.md) and report what you checked.
 

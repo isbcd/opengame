@@ -22,7 +22,7 @@
 | --- | --- |
 | `mode` | `starts` (default) counts to the start of the sale; `ends` counts to its end. |
 | `postAt`, `target.date` | ISO 8601 with offset. The number on screen is `floor((target − postAt) / unit)`. |
-| `target.label` | Required, ≤ 34 characters: the date the way the shop writes it. |
+| `target.label` | Optional localized event time, 1–34 characters. Omit to use the date, time and offset in `target.date`. |
 | `unit` | Optional `days` or `hours`; default days when ≥ 2 days are left. Result must be 1–99. |
 | `images` | Optional, up to 4 photos next to the file; they float in front of the number one after another; transparent PNG cutouts look best. |
 | `teaser` | Optional, ≤ 30 characters; only a public, real offer. |

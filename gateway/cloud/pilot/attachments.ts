@@ -14,7 +14,7 @@
  *   `studio="motion"` tools (OPEND-6673);
  * - a preview annotation or runtime errors are written out, because they are text;
  * - a Motion Skill or template is named by its ID and title, checked against the catalog the Agent's Motion tools
- *   read, so the Agent opens it with `openmotion_get_skill` or `openmotion_get_template` (OPEND-6350).
+ *   read. Library skills include the exact catalog lookup, technique-only cards carry their guidance inline.
  *
  * The server looks every upload and screenshot up by its own ID; paths and locations sent by the browser are
  * not used. Kinds the cloud Agent cannot use are refused, so nothing the user attached is silently dropped.
@@ -583,19 +583,23 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
       return { type: 'tv-project', studio: 'tv', projectId: item.projectId, ...(item.title ? { title: clip(item.title, 200) } : {}) };
     }
     if (item.kind === 'catalog') {
-      return item.type === 'skill'
-        ? {
-            type: 'skill',
-            skillId: item.id,
-            title: item.title,
-            ...(item.technique ? { technique: clip(item.technique, Math.max(max, 2000)) } : {}),
-            ...(item.repository ? { repository: item.repository } : {}),
-          }
-        : item.type === 'design-skill'
-          ? { type: 'design-skill', skillId: item.id, title: item.title, ...(item.scenario ? { scenario: item.scenario } : {}) }
-          : item.type === 'design-system'
-            ? { type: 'design-system', designSystemId: item.id, title: item.title }
-            : { type: item.type, templateId: item.id, title: item.title };
+      if (item.type === 'skill' || item.type === 'design-skill') {
+        const studio = item.type === 'design-skill' ? 'design' : 'motion';
+        const technique = studio === 'motion' && item.technique;
+        return {
+          type: item.type,
+          skillId: item.id,
+          title: item.title,
+          ...(technique
+            ? { technique: clip(technique, Math.max(max, 2000)) }
+            : { catalogLookup: { studio, kind: 'skills', action: 'get', id: item.id } }),
+          ...(studio === 'motion' && item.repository ? { repository: item.repository } : {}),
+          ...(studio === 'design' && item.scenario ? { scenario: item.scenario } : {}),
+        };
+      }
+      return item.type === 'design-system'
+        ? { type: 'design-system', designSystemId: item.id, title: item.title }
+        : { type: item.type, templateId: item.id, title: item.title };
     }
     const shot = item.screenshot ? placedFields(item.screenshot, placed) : null;
     return annotationEntry(item.attachment, max, shot && Object.keys(shot).length ? shot : null, {

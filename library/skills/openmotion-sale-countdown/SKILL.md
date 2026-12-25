@@ -10,8 +10,7 @@ description: >-
 
 # OpenMotion · Sale Countdown
 
-An OpenMotion Skill. The advertiser's brand leads the film and its colour can replace the accent; the
-end card carries a small "Made with OpenMotion" sign-off (`--no-credit` removes it).
+Use the advertiser's own brand and accent color when provided.
 
 A video cannot know when it is watched, so the number must be true when it is posted. The script
 computes it from two real moments: when the video goes live (`postAt`) and when the sale starts or ends
@@ -22,14 +21,38 @@ day of a teaser run instead of reusing yesterday's number.
 
 Depth, not slides: a giant number fills the back of the frame and rolls down to the true value, the product floats in front of it under a moving spotlight, and each tick brings the next product forward. Transparent PNG cutouts give the best result; photos with a background still work but read flatter. At the end the product stays as the hero next to the date, offer and button. Display type is Anton, shipped with the Skill (SIL OFL).
 
-## 1. Collect the moments
+## Collect the moments
 
-Ask for the occasion, whether the countdown is to the start (`starts`) or the end (`ends`) of the sale,
-the exact start or end time with its time zone, when the video will be posted, up to four product photos (transparent PNG cutouts work best), a short teaser line
+Use the supplied occasion, whether the countdown is to the start (`starts`) or the end (`ends`) of the sale,
+the exact start or end time with its time zone, when the video will be posted, optionally up to four product photos (transparent PNG cutouts work best), a short teaser line
 ("Up to 40% off sitewide") if the offer is public, and the call to action. Never invent the date or the
 discount.
 
-## 2. Write countdown.json and check it
+## Cloud delivery
+
+When running from the cloud catalog, use the host's **video** workflow.
+Use only this turn's selected assets and current project, or create a fresh
+project. Never search neighboring projects for examples, source files or exports.
+Skip the local CLI and installation steps. Use the host's supported composition
+and export tools. Respect the requested length, aspect, language and silence.
+
+Use the posting time only for arithmetic. Subtract the posting instant from
+the event instant with both offsets applied. Round down to whole days at 48 h
+or more, otherwise whole hours, unless the brief specifies the unit. If either
+instant or its zone is ambiguous or the count falls outside 1–99, clarify.
+Reveal the unit after the digits settle. Check the number, unit, start vs end language and end card
+against the event time in its own time zone. Use only confirmed offer terms.
+With no product image, use a typographic countdown.
+
+Verify the export job's own playable result and present that saved file.
+If it is still pending, report that state and reuse its job ID for follow-up.
+Do not start duplicate jobs or delay delivery for optional variants.
+
+## Local installation only
+
+Use `--no-credit` to omit the default OpenMotion sign-off.
+
+### Write countdown.json and check it
 
 Use the [schema](references/schema.md), then:
 
@@ -40,7 +63,7 @@ node scripts/build.mjs --check countdown.json
 The check refuses a target before `postAt`, less than one unit left, more than 99, and text too long to
 fit. It prints the number that will appear; confirm it with the user.
 
-## 3. Generate and render
+### Generate and render
 
 ```sh
 node scripts/build.mjs countdown.json out/ [--aspect 9:16] [--no-credit]
@@ -63,7 +86,7 @@ The generator uses the GSAP and Geist font installed with OpenMotion; when this 
 its own, set `OPENMOTION_HOME` to the OpenMotion checkout or run `npm install gsap`. In OpenMotion,
 import or open `out/` as a project and continue through the usual editor preview and export.
 
-## 4. Review
+### Review
 
 Walk [references/review.md](references/review.md) and report what you checked.
 

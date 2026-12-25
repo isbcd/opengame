@@ -124,7 +124,7 @@
     {
       "id": "ecommerce-image-workflow",
       "title": "Ecommerce Image Workflow",
-      "description": "Product-faithful ecommerce visual direction producing a cohesive 3-shot set (clean neutral-studio 1:1 packshot, 4:5 feature callout with negative-space label reserve, and 4:5 contextual lifestyle scene).",
+      "description": "Use a real product photo to make a white packshot, detail crop, new scene, size variants or a coordinated three-image set. Preserve the original product and packaging.",
       "scenario": null,
       "category": "image-generation",
       "examplePrompt": "Use the Ecommerce Image Workflow to turn my uploaded product reference photo into a compact ecommerce image set: one main packshot, one feature highlight image, and one lifestyle scene. Preserve the exact product identity, color, material, logo placement, structure, and proportions."

@@ -842,7 +842,8 @@ test('a design Skill and a catalog Brand Kit reach the Agent by ID; the user\'s 
   const kit: SuperAgentResourceAttachment = { id: 'catalog:linear', kind: 'brand-kit', title: 'Linear' };
   const { text } = await handOver([skill, kit, { id: 'design-1', kind: 'design-project', title: 'Deck' }], { sources: withCatalog });
   assert.deepEqual(parse(text), [
-    { type: 'design-skill', skillId: 'pitch-deck', title: 'Pitch deck', scenario: 'deck' },
+    { type: 'design-skill', skillId: 'pitch-deck', title: 'Pitch deck', scenario: 'deck',
+      catalogLookup: { studio: 'design', kind: 'skills', action: 'get', id: 'pitch-deck' } },
     { type: 'design-system', designSystemId: 'linear', title: 'Linear' },
   ]);
   assert.deepEqual(lookups, ['design-skill:pitch-deck', 'design-system:linear']);
@@ -944,7 +945,8 @@ test('a Motion Skill or template is named by its ID and catalog title, with or w
   for (const projectId of [undefined, 'game-p']) {
     const { text, attachments } = await handOver([skill, template], { projectId, sources: withCatalog });
     assert.deepEqual(parse(text), [
-      { type: 'skill', skillId: 'brand-promo', title: 'Brand promo' },
+      { type: 'skill', skillId: 'brand-promo', title: 'Brand promo',
+        catalogLookup: { studio: 'motion', kind: 'skills', action: 'get', id: 'brand-promo' } },
       { type: 'motion-template', templateId: 'tpl-1', title: 'Product launch' },
     ]);
     assert.deepEqual(attachments, []);

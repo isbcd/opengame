@@ -4,9 +4,9 @@ Apply this guide for specialized atomic edits and non-image modalities: transpar
 
 ## 1. Transparent background cutout (`remove-background` / transparent PNG)
 
-1. **Prefer native transparent output when supported:** Inspect the live image model list and schema first. If an available image-edit model explicitly advertises transparent background support, pass the transparent background option together with PNG or WebP output (never JPEG) and reference the exact source image.
-2. **Strict subject fidelity:** Explicitly instruct to preserve the original silhouette, translucent glass/bottle reflections, printed labels, and exact typography without redrawing or re-hallucinating logos or packaging copy.
-3. **Fallback when native alpha is unavailable:** Request a clean, uniform pure-matte chroma backdrop contrasting sharply with the subject (never matching the subject's colors), then run deterministic alpha matting/flood-fill cleanup in the sandbox to output a true RGBA transparent PNG and inspect edges visually.
+1. Reuse a valid existing alpha channel. Otherwise prefer a source-aligned segmentation mask. Use the mask to retain the source's RGB and existing transparency, including fine lettering, reflections and thin edges.
+2. When only image editing is available, pass the exact source, require unchanged framing and inspect the proposed mask over the original. Never resize a shifted or redrawn subject into alignment by stretching it. If the edge cannot be isolated reliably, request a cleaner input or identify what remains unresolved.
+3. Inspect actual transparency on light and dark backgrounds and compare the product markings at original size. Reject changed text, missing parts and colored halos. Deliver just the requested transparent file.
 
 ## 2. Studio relighting & commercial product compositing (`relight` / `image-edit`)
 
