@@ -164,9 +164,8 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
   return <div className="om-auth-surface" {...authCaptureAttributes}>
     <header className="om-auth-heading">
       <h1>{t('Welcome to OpenDesign')}</h1>
-      <p>{t('Turn your ideas into designs.')}</p>
     </header>
-    <p className="om-auth-notice">{props.hostedRecoveryNotice ?? t("After signing in you'll return to the page you came from.")}</p>
+    {props.hostedRecoveryNotice && <p className="om-auth-notice">{props.hostedRecoveryNotice}</p>}
     {initial && social.length > 0 && <>
       <div className="om-auth-providers">
         {social.includes('google') && props.renderGoogle}

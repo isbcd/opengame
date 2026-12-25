@@ -118,7 +118,7 @@ it('confirms the server session, restores the draft, and never invokes a saved s
       ?? button?.getAttribute('aria-description');
     expect(description).toContain('opens hosted sign-in');
   }
-  expect(host.textContent).toContain("After signing in you'll return to the page you came from.");
+  expect(host.textContent).not.toContain("After signing in you'll return to the page you came from.");
   await fill('email', 'fixture@example.test');
   await submit();
   await fill('password', 'fixture-password');
@@ -490,11 +490,10 @@ it('keeps the static collage and usable form if the showcase decode times out', 
   const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(() => new Promise(() => {}));
   try {
     await render();
-    expect(host.querySelector('.om-auth-stage')).toBeTruthy();
-    expect(host.querySelector('.om-auth-art img')).toBeTruthy();
+    expect(host.querySelectorAll(".om-auth-tile img[hidden]")).toHaveLength(5);
     await act(async () => { await vi.advanceTimersByTimeAsync(15001); });
-    expect(host.querySelector('.om-auth-stage')).toBeNull();
-    expect(host.querySelectorAll('.om-auth-art img')).toHaveLength(9);
+    expect(host.querySelectorAll(".om-auth-tile img[hidden]")).toHaveLength(0);
+    expect(host.querySelectorAll('.om-auth-tile img')).toHaveLength(8);
     expect(host.querySelector('input[type="email"]')).toBeTruthy();
   } finally {
     decode.mockRestore();

@@ -2,11 +2,10 @@ import { expect, it } from 'vitest';
 import { showcaseImages, showcaseVideos } from './signInShowcaseImages';
 
 it('pins each sign-in poster and clip to a unique immutable WebP or MP4 with intrinsic dimensions', () => {
-  const images = Object.values(showcaseImages).flat();
+  const images = Object.values(showcaseImages);
   const videos = Object.values(showcaseVideos);
-  expect(showcaseImages.games).toHaveLength(16);
-  expect(images).toHaveLength(24);
-  expect(videos).toHaveLength(4);
+  expect(images).toHaveLength(5);
+  expect(videos).toHaveLength(3);
   const hashes = new Set<string>();
   for (const [extension, assets] of [['webp', images], ['mp4', videos]] as const) {
     for (const { url, bytes, sha256, width, height, alt } of assets) {
