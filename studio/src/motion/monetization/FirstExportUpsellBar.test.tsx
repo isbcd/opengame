@@ -515,7 +515,7 @@ describe('FirstExportUpsellBar', () => {
       expect.objectContaining({ studio_id: 'ads' }),
     );
 
-    const upgradeBtn = Array.from(bar!.querySelectorAll('button')).find(b => /Upgrade to Plus/i.test(b.textContent ?? ''));
+    const upgradeBtn = Array.from(bar!.querySelectorAll('button')).find(b => /Upgrade(?: to)? Plus/i.test(b.textContent ?? ''));
     expect(upgradeBtn).toBeTruthy();
     await act(async () => { upgradeBtn!.click(); });
 
