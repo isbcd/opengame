@@ -127,7 +127,7 @@ export async function advanceDramaAdRun(
     }
 
     if (plan.sourceTimeline) {
-      verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, plan.beats);
+      verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, plan.beats, plan.timingMode ?? 'legacy');
     }
     const finishedIso = new Date().toISOString();
     const outputs: Record<string, WorkflowAppArtifactRecord> = {
@@ -203,7 +203,9 @@ export async function advanceDramaAdRun(
     (run.mode === 'auto' || state.turnaround.confirmedAt) &&
     state.shots?.some((shot) => shot.status !== 'succeeded' && !shot.mediaJobId);
   if (state.plan.sourceTimeline && (needsImage || needsVideo)) {
-    verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, state.shots ?? []);
+    verifyDramaSourceTimeline(
+      run.input.script || run.title, cfg.shotCount, state.shots ?? [], state.plan.timingMode ?? 'legacy',
+    );
   }
 
   // Stage 1B: Character Turnaround Sheet (atomic Image via `mediaJobs`, versioned for V1/V2 rerolls)

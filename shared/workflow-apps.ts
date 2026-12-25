@@ -264,6 +264,8 @@ export interface WorkflowAppDramaPlan {
   readonly productProp?: string;
   readonly turnaroundPrompt?: string;
   readonly sourceTimeline?: boolean;
+  /** Missing on saved runs that used the script's original seconds. */
+  readonly timingMode?: 'smart';
   readonly modelUsed?: string;
   readonly lockedKeywords?: readonly string[];
   readonly characters: readonly WorkflowAppPlanCharacter[];

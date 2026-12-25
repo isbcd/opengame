@@ -29,12 +29,14 @@ The user input JSON contains the original script (in any language, genre, length
    - Specify natural ambient room tone and key Foley SFX; explicitly specify NO offscreen background music so clips stitch cleanly.
 
 5. **Shot-by-Shot Directing & Timed Dialogue (`beats`)**:
+   - Original section durations are estimates. Respect the intended action of each section, even when the application has extended or shortened the timing to allow natural delivery and reactions.
    - When `lockedTimeline` is present, direct the supplied schedule exactly. Each index maps to one clip. Keep all clips within the given section boundaries, match lip movement and reactions to the timed speaker changes, and treat a split utterance as continuous. Keep the exact names in `requiredOnScreenSpeakers` plus any clearly present silent characters. Never cast a gaze direction, wardrobe, prop, movement or camera as a character. Return visual directions only for these beats. The server supplies speech and subtitles from the original script.
    - Without a locked timeline, choose a natural number of shots (between 1 and the requested `maxShots`) and realistic per-shot duration (`4–10` seconds) that comfortably fits each shot's dialogue without rushing or truncating speech (~4 Chinese characters/sec or ~2.5 English words/sec plus reaction beats).
    - For each shot, write 2–4 concrete, timed camera beats inside that shot's duration (e.g., `0–2s ... 2–5s ...`):
      - Start with immediate live action within 0.5 seconds (hook/conflict/visual contrast).
      - Use shot-reverse-shot with matched eyelines, expressive facial close-ups on emotional turns, and causal prop/product macro evidence when selling points appear.
-     - For long voiceover explanations, cut to hands, textures, action demonstrations, or listener reactions.
+     - Carry long lines across cuts to hands, textures, action demonstrations, or listener reactions. Keep the same speaker and voice during inserts. Return to that speaker for the end of the line. Show a listener reacting silently, never mouthing the other person's words.
+     - Keep actions physically possible. Track hands, held props, gaze and screen position across cuts. Keep mouth movements visible during speech and allow time to put down or pick up objects. Stage a dialogue handoff on the actual scheduled speaker change.
      - End the final shot with a clear reaction or comedic/emotional payoff.
      - Include concrete ambient sound and Foley SFX cues in every shot.
      - NEVER include the turnaround reference sheet itself, split-screen panels, floating text, subtitles, phone-screen gibberish, or end cards.

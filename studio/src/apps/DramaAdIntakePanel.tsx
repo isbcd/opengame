@@ -57,6 +57,32 @@ interface DramaAdIntakePanelProps {
   readonly onSubmitBatch: () => void;
 }
 
+function ScriptTiming({ draft }: { draft: PlannedDraft }) {
+  const { t } = useI18n();
+  const { plan, sections, sec } = draft;
+  const { shots, requestedSec, requestedSections } = plan;
+  if (!shots.length) return <span>{t('The director will plan the clips and timing.')}</span>;
+
+  const adjusted = requestedSec !== undefined && requestedSec !== sec && !plan.warnings.length;
+  const formatSections = (times: number[]) => times.map((seconds) => `${seconds}s`).join(' + ');
+  const original = requestedSections?.length === sections.length ? formatSections(requestedSections) : '';
+  const planned = formatSections(sections);
+  const timing = original && original !== planned ? `${original} → ${planned}` : planned;
+
+  return (
+    <>
+      {adjusted ? (
+        <span className="od-wa-planned-timing">
+          {t('Original {from}s → recommended {to}s · Clips {count}', { from: requestedSec, to: sec, count: shots.length })}
+        </span>
+      ) : (
+        <span className="od-wa-mono">{`≈ ${clipSummary(shots, t)}`}</span>
+      )}
+      {sections.length > 1 && <span>{t('Script timing: {timing}', { timing })}</span>}
+    </>
+  );
+}
+
 export function DramaAdIntakePanel({
   drafts,
   activeDraft,
@@ -232,21 +258,14 @@ export function DramaAdIntakePanel({
               <div className="od-wa-editor-foot" id={summaryId}>
                 {plan.roles.length > 0 && <span>{t('Cast: {roles}', { roles: plan.roles.join(', ') })}</span>}
                 {plan.turns > 0 && <span>{t('Dialogue turns: {turns}', { turns: plan.turns })}</span>}
-                {activeDraft.sections.length > 0 && (
-                  <span>{t('Script timing: {timing}', { timing: activeDraft.sections.map((sec) => `${sec}s`).join(' + ') })}</span>
-                )}
-                {plan.shots.length > 0 ? (
-                  <span className="od-wa-mono">{`≈ ${clipSummary(plan.shots, t)}`}</span>
-                ) : (
-                  <span>{t('The director will plan the clips and timing.')}</span>
-                )}
+                <ScriptTiming draft={activeDraft} />
                 {plan.warnings.map((warning) => (
                   <span key={warning} className="od-wa-script-warning">
                     <RemixIcon name="error-warning-line" size={13} />
                     {warning === 'dense'
-                      ? t('Dialogue may sound rushed. Allow more time or shorten the lines.')
+                      ? t('Dialogue may sound rushed. Split the script or shorten the lines.')
                       : warning === 'timing'
-                        ? t('The requested timing does not fit. Timing was adjusted automatically.')
+                        ? t('Some timing marks could not be used. Check the section breaks.')
                         : t('Too many clips. Timing was adjusted to fit the clip limit.')}
                   </span>
                 ))}

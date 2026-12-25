@@ -246,10 +246,10 @@ export function normalizeParsedDramaPlan(
     ...(turnaroundPrompt ? { turnaroundPrompt } : {}),
     ...(lockedKeywords.length > 0 ? { lockedKeywords } : {}),
     ...(modelUsed ? { modelUsed } : {}),
-    ...(locked ? { sourceTimeline: true } : {}),
+    ...(locked ? { sourceTimeline: true, timingMode: 'smart' } : {}),
     characters,
     beats,
-    srt: rawSrt || buildSrtFromBeats(beats),
+    srt: rawSrt || buildSrtFromBeats(beats, lockedKeywords),
   };
 }
 
@@ -280,6 +280,7 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
           requiredOnScreenSpeakers: timeline.roles,
           lockedTimeline: timeline.shots.map((shot, i) => ({ index: i + 1, ...shot })),
           requiredBeatCount: timeline.shots.length,
+          plannedTotalSec: timeline.shots.reduce((sum, shot) => sum + shot.durationSec, 0),
         } : { preferredDurationPerShotSec: '4-10 (adapt flexibly to dialogue length so no line is rushed or cut off)' }),
         ...(candidateRoster.length > 0 ? { advisoryRoleRoster: candidateRoster } : {}),
         ...(input.adaptationNote?.trim() ? { adaptationDirection: input.adaptationNote.trim() } : {}),
@@ -292,7 +293,7 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
     input.script,
     '',
     ...(locked ? [
-      'Return exactly one visual beat per lockedTimeline index in order. Keep the given timing and speaker changes. Do not return dialogue, lines, subtitles or duration. Use every requiredOnScreenSpeakers name exactly in characters.',
+      'Return exactly one visual beat per lockedTimeline index in order. The original script timestamps are estimates. Use the adjusted clip durations and speaker changes in lockedTimeline. Local timestamps start again at 0 in each beat. Do not return dialogue, lines, subtitles or duration. Use every requiredOnScreenSpeakers name exactly in characters.',
     ] : []),
     'Required JSON schema:',
     JSON.stringify(
@@ -330,7 +331,7 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
               ],
             }),
             visualPrompt:
-              'Complete cinematic shot choreography matching the characters from Reference Image 1, concrete timed actions, expressions, lighting, and Foley SFX (in the script language). No speech bubbles or on-screen text.',
+              'Describe performance, expressions and lighting in the script language. Respect the camera timeline and fixed speaker order. Do not duplicate camera timings or write any dialogue or on-screen text.',
           },
         ],
       },

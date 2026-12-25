@@ -263,7 +263,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
         items: [
           {
             title: 'Alien and Yam Chips',
-            script: '(1) 20s\nGirl: Hey what are you doing!\n(2) 20s\nAlien: Upgrading your Earth rations, 4 bags $9.90.\n(3) 20s\nGirl: So crispy!',
+            script: '(1) 4s\nGirl: Hey what are you doing!\n(2) 4s\nAlien: Upgrading your Earth rations.\n(3) 4s\nGirl: How much?\n(4) 4s\nAlien: Four bags for $9.90.\n(5) 4s\nGirl: So crispy!\n(6) 4s\nAlien: Try one.',
           },
         ],
       }),

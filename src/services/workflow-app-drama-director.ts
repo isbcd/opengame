@@ -480,8 +480,9 @@ export function verifyDramaSourceTimeline(
   script: string,
   maxShots: number,
   shots: readonly Pick<WorkflowAppShotState, 'index' | 'dialogue' | 'lines' | 'durationSec'>[],
+  mode: 'smart' | 'legacy' = 'smart',
 ): void {
-  const expected = planDramaScript(script, maxShots).shots;
+  const expected = planDramaScript(script, maxShots, mode).shots;
   if (!expected.length || expected.length !== shots.length) {
     throw new Error('Storyboard no longer matches the script. Please replan before generating.');
   }

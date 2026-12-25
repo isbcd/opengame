@@ -5,23 +5,30 @@ export type DramaScriptPlan = {
   roles: string[];
   turns: number;
   requestedSec?: number;
+  requestedSections?: number[];
   warnings: ('dense' | 'timing' | 'overflow')[];
   shots: Shot[];
 };
 
 const VOICE_OVER = /^(?:旁白|画外音?|解说员?|narrator|announcer|off-?camera|voice[- ]?over|v\.?o\.?)$/iu;
 const OFFSCREEN_CUE = /[（(][^（）()]*(?:旁白|画外|解说|off-?camera|voice[- ]?over|\bv\.?o\b)[^（）()]*[）)]/iu;
+const OFFSCREEN_PREFIX = /^(?:画外音?|旁白|voice[- ]?over\s+|off-?camera\s+|v\.?o\.?\s+)\s*(?=\p{L})/iu;
 const SECTION = /^(?:[（(]\s*\d+\s*[)）]|第\s*\d+\s*段)\s*(\d+(?:\.\d+)?)\s*(?:秒|s|sec)$/iu;
 const META = /^(?:画面(?:描述)?|场景|镜头|动作|音效|字幕|背景音乐|标题|脚本|时间|scene|camera|sfx|music|title|action)\s*\d*$/iu;
 const SPEECH_CUE = /(?:大声|轻声|笑着|哭着|生气地|急忙|激动地)?(?:大?喊道?|问道|说道|说到|答道|回答道?|说|问|道)$/u;
 const ACTION = /(?<=.)(?:身穿|穿着|西装|手持|拿着|看向|望向|面向|转向|跑向|走向|走进|从侧面|[红黄蓝绿白黑紫灰橙棕粉]色|[，,])/u;
 
 export function isDramaVoiceOnly(prefix: string): boolean {
-  return OFFSCREEN_CUE.test(prefix) || VOICE_OVER.test(dramaSpeakerName(prefix));
+  return OFFSCREEN_CUE.test(prefix) || OFFSCREEN_PREFIX.test(prefix.trim()) || VOICE_OVER.test(dramaSpeakerName(prefix));
 }
 
 /** Extract the subject of a speech cue, never the person being addressed. */
 export function dramaSpeakerName(prefix: string): string {
+  const cue = prefix.trim();
+  return speakerSubject(VOICE_OVER.test(cue) ? cue : cue.replace(OFFSCREEN_PREFIX, ''));
+}
+
+function speakerSubject(prefix: string): string {
   const label = prefix.trim().replace(/^[【[]|[】\]]$/gu, '').replace(/[（(][^（）()]*[）)]/gu, '').trim();
   if (VOICE_OVER.test(label)) return label;
   if (META.test(label) || /^(?:https?|[0-9]+)$/iu.test(label)) return '';
@@ -33,21 +40,54 @@ export function dramaSpeakerName(prefix: string): string {
 }
 
 type Unit = { turn: number; speaker: string; text: string; seconds: number };
-type Section = { seconds: number; units: Unit[] };
+type Section = { seconds: number; units: Unit[]; visual?: boolean };
 const SYLLABLE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const PRICE = /[$€£¥￥]?\p{N}+(?:[.,]\p{N}+)*(?:元|块|折|%)?/u;
 const WORD = '(?:(?!' + SYLLABLE.source + ')[\\p{L}\\p{M}\\p{N}])+';
 const SPEECH_UNIT = new RegExp('(' + SYLLABLE.source + ')|(' + PRICE.source + ')|' + WORD, 'gu');
 
+// Keep fractions, shorthand prices and contractions intact at a clip boundary.
+const CENTS = /(?<=块)\d{1,2}(?!\d)/u;
+const NATURAL_UNIT = new RegExp('(' + SYLLABLE.source + ')|(' + PRICE.source +
+  '(?:' + CENTS.source + ')?)|' + WORD + "(?:['’]" + WORD + ')*', 'gu');
+
+function numberSeconds(token: string, cjk: boolean): number {
+  const [price, cents] = token.split(/块/u);
+  const [whole, decimal] = price.replace(/[^\d.]/gu, '').split('.');
+  if (!whole) return token.length / 4.2;
+  if (!cjk) {
+    const quantity = whole.length < 3 ? 1 : Math.min(whole.length, 6);
+    const currency = /[$€£¥￥%]/u.test(token) ? 1 : 0;
+    return (quantity + currency + (decimal ? 1 + decimal.length : 0)) / 2.4;
+  }
+  // Chinese integers add spoken place values (tens, hundreds, ...). Count a
+  // run of interior zeroes once and keep the original spelling for captions.
+  const integer = whole.length > 5 || whole.startsWith('0') ? whole.length
+    : whole.replace(/0+$/u, '').replace(/0+/gu, '0').length +
+      whole.slice(0, -1).replace(/0/gu, '').length - (/^1\d$/u.test(whole) ? 1 : 0);
+  const unit = token.endsWith('%') ? 3 : /[元块折¥￥$€£]/u.test(token) ? 1 : 0;
+  return (integer + unit + (decimal ? decimal.length + 1 : 0) + (cents?.length ?? 0)) / 4.2;
+}
+
+function pauseSeconds(text: string): number {
+  if (/[。！？.!?…][”’")）]*\s*$/u.test(text)) return 0.12;
+  return /[、，；,:;：][”’")）]*\s*$/u.test(text) ? 0.06 : 0;
+}
+
 // Keep whitespace and punctuation attached to the preceding word so joining the
 // fragments of a split turn reproduces the exact original text.
-function speechUnits(turn: number, speaker: string, text: string): Unit[] {
-  const words = [...text.matchAll(SPEECH_UNIT)];
-  return words.map((word, i) => ({
-    turn, speaker,
-    text: text.slice(i === 0 ? 0 : word.index, words[i + 1]?.index),
-    seconds: word[1] ? 1 / 4.2 : word[2] ? word[2].length / 4.2 : 1 / 2.4,
-  }));
+function speechUnits(turn: number, speaker: string, text: string, smart: boolean): Unit[] {
+  const words = [...text.matchAll(smart ? NATURAL_UNIT : SPEECH_UNIT)];
+  const cjk = SYLLABLE.test(text);
+  return words.map((word, i) => {
+    const part = text.slice(i === 0 ? 0 : word.index, words[i + 1]?.index);
+    let seconds = word[1] ? 1 / 4.2 : word[2] ? word[2].length / 4.2 : 1 / 2.4;
+    if (smart) {
+      if (word[2]) seconds = numberSeconds(word[2], cjk);
+      seconds += pauseSeconds(part);
+    }
+    return { turn, speaker, text: part, seconds };
+  });
 }
 
 function speechSeconds(units: Unit[]): number {
@@ -55,7 +95,7 @@ function speechSeconds(units: Unit[]): number {
 }
 
 // Prefer a change of speaker, then a clause boundary near the target time.
-function cutIndex(units: Unit[], remaining: number, target: number): number {
+function cutIndex(units: Unit[], remaining: number, target: number, smart: boolean): number {
   let best = 1;
   let bestCost = Infinity;
   let elapsed = 0;
@@ -64,7 +104,10 @@ function cutIndex(units: Unit[], remaining: number, target: number): number {
     elapsed += unit.seconds;
     // Allow about two seconds of imbalance to finish a clause before cutting.
     const penalty = unit.turn !== units[i].turn ? 0 : /[。！？、，；,.!?;…]/u.test(unit.text) ? 0.4 : 2.5;
-    const cost = Math.abs(target - elapsed) + penalty;
+    // Avoid saving a clause at the cost of overloading a later clip.
+    const ceiling = Math.max(10, target);
+    const excess = Math.max(0, elapsed - ceiling, target * (remaining + 1) - elapsed - remaining * ceiling);
+    const cost = Math.abs(target - elapsed) + penalty + (smart ? 3 * excess : 0);
     if (cost < bestCost) {
       bestCost = cost;
       best = i;
@@ -89,12 +132,12 @@ function timedLines(units: Unit[], durationSec: number): Line[] {
   return lines;
 }
 
-function schedule(section: Section, sectionIndex?: number): Shot[] {
+function schedule(section: Section, sectionIndex?: number, smart = false): Shot[] {
   const shots: Shot[] = [];
   let { seconds, units } = section;
   for (let count = Math.ceil(seconds / 10); count > 0; count--) {
     const total = speechSeconds(units);
-    const cut = count === 1 ? units.length : cutIndex(units, count - 1, total / count);
+    const cut = count === 1 ? units.length : cutIndex(units, count - 1, total / count, smart);
     const spoken = units.slice(0, cut);
     const ideal = units.length >= count ? Math.round(seconds * speechSeconds(spoken) / total) : Math.round(seconds / count);
     const durationSec = Math.max(4, seconds - 10 * (count - 1), Math.min(10, seconds - 4 * (count - 1), ideal));
@@ -105,7 +148,44 @@ function schedule(section: Section, sectionIndex?: number): Shot[] {
   return shots;
 }
 
-export function planDramaScript(script: string, maxShots = 6): DramaScriptPlan {
+// The script suggests pacing. Leave room for staging and a final reaction,
+// retaining modest extra time for a gesture but never padding an entire ad.
+function suggestedSeconds(section: Section, final: boolean): number {
+  if (!section.units.length) return Math.min(10, Math.max(4, Math.round(section.seconds)));
+  const staging = (section.visual ? 0.5 : 0.25) + (final ? 0.5 : 0);
+  const minimum = Math.max(4, Math.ceil(speechSeconds(section.units) + staging - 1e-6));
+  const suggested = Math.round(section.seconds);
+  return suggested >= minimum && suggested <= minimum + 2 && suggested <= Math.ceil(minimum / 10) * 10
+    ? suggested : minimum;
+}
+
+function planNaturalShots(plan: DramaScriptPlan, units: Unit[], sections: Section[], limit: number): Shot[] {
+  const structured = sections.find(section => section.units.length)?.units[0] === units[0] &&
+    sections.every(section => section.units.length || section.visual);
+  if (structured) {
+    const parts = sections.map((section, i) => ({
+      units: section.units, seconds: suggestedSeconds(section, i === sections.length - 1),
+    }));
+    const count = parts.reduce((sum, part) => sum + Math.ceil(part.seconds / 10), 0);
+    if (count <= limit) return parts.flatMap((part, i) => schedule(part, i + 1, true));
+    plan.warnings.push('overflow');
+  } else if (sections.length && !plan.warnings.includes('timing')) {
+    plan.warnings.push('timing');
+  }
+  const seconds = suggestedSeconds({ seconds: 0, units }, true);
+  if (seconds > limit * 10) {
+    if (!plan.warnings.includes('overflow')) plan.warnings.push('overflow');
+    plan.warnings.push('dense');
+  }
+  return schedule({ seconds: Math.min(seconds, limit * 10), units }, undefined, true);
+}
+
+export function planDramaScript(
+  script: string,
+  maxShots = 6,
+  mode: 'smart' | 'legacy' = 'smart',
+): DramaScriptPlan {
+  const smart = mode === 'smart';
   const plan: DramaScriptPlan = { roles: [], turns: 0, warnings: [], shots: [] };
   const limit = Number.isFinite(maxShots) ? Math.max(1, Math.floor(maxShots)) : 6;
   const sections: Section[] = [];
@@ -117,35 +197,58 @@ export function planDramaScript(script: string, maxShots = 6): DramaScriptPlan {
     const marker = SECTION.exec(line);
     if (marker) {
       const seconds = Number(marker[1]);
+      const total = (plan.requestedSec ?? 0) + seconds;
+      if (smart && !Number.isFinite(total)) {
+        if (!plan.warnings.includes('timing')) plan.warnings.push('timing');
+        continue;
+      }
       sections.push({ seconds, units: [] });
-      plan.requestedSec = (plan.requestedSec ?? 0) + seconds;
+      plan.requestedSec = total;
       continue;
     }
-    if (/^[（(][^（）()]*[）)]$/u.test(line)) continue;
+    const section = sections.at(-1);
+    if (/^[（(][^（）()]*[）)]$/u.test(line)) {
+      if (section) section.visual = true;
+      continue;
+    }
     const match = /^([^：:]{1,64})[:：]\s*(.+)$/u.exec(line);
-    if (match && META.test(match[1].trim())) continue;
-    const speaker = match && dramaSpeakerName(match[1]);
+    if (match && META.test(match[1].trim())) {
+      if (section) section.visual = true;
+      continue;
+    }
+    const speaker = match && (smart ? dramaSpeakerName(match[1]) : speakerSubject(match[1]));
     if (!match || !speaker) {
       unparsed = true;
       continue;
     }
-    const words = speechUnits(plan.turns, speaker, match[2]);
+    const words = speechUnits(plan.turns, speaker, match[2], smart);
     if (!words.length) unparsed = true;
     plan.turns++;
-    if (!isDramaVoiceOnly(match[1]) && !plan.roles.includes(speaker)) {
+    const offscreen = smart ? isDramaVoiceOnly(match[1]) : OFFSCREEN_CUE.test(match[1]) || VOICE_OVER.test(speaker);
+    if (!offscreen && !plan.roles.includes(speaker)) {
       plan.roles.push(speaker);
     }
-    const section = sections.at(-1);
+    const previous = (section?.units ?? units).at(-1);
+    if (smart && previous && previous.speaker !== speaker) previous.seconds += 0.1;
     for (const word of words) {
       units.push(word);
       section?.units.push(word);
     }
   }
 
+  if (smart && sections.length) {
+    plan.requestedSections = sections.map(section => section.seconds);
+    plan.requestedSec = Number(plan.requestedSec?.toFixed(2));
+  }
   if (unparsed || !units.length) {
-    if (sections.length) plan.warnings.push('timing');
+    if (sections.length && !plan.warnings.includes('timing')) plan.warnings.push('timing');
     return plan;
   }
+  if (smart) {
+    plan.shots = planNaturalShots(plan, units, sections, limit);
+    return plan;
+  }
+  // Retain the original scheduling and token weights for persisted plans.
   if (sections.length) {
     const valid = sections[0].units[0] === units[0] && sections.every(s =>
       s.units.length && Number.isInteger(s.seconds) && s.seconds >= 4);

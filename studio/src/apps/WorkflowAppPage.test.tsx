@@ -235,6 +235,27 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(requests).toHaveBeenCalledWith(confirmPath, expect.objectContaining({ method: 'POST' }));
   });
 
+  it('suggests more time for dense sections, keeps their boundaries and sends the untouched draft', async () => {
+    const { requests } = await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const script = [
+      '（1）12S', '画面：站台', '店主：' + '甲'.repeat(62) + '。',
+      '（2）15S', '旅客：' + '乙'.repeat(75) + '。',
+      '（3）6秒', '旁白：' + '丙'.repeat(35) + '。',
+    ].join('\n');
+    await enterDialogue(editor, script);
+    const summary = intake.querySelector('.od-wa-editor-foot')!;
+    expect(editor.getAttribute('aria-describedby')).toBe(summary.id);
+    expect(summary.textContent).toContain('Original 33s → recommended 45s · Clips 5');
+    expect(summary.textContent).toContain('Script timing: 12s + 15s + 6s → 16s + 19s + 10s');
+    expect(summary.querySelector('.od-wa-script-warning')).toBeNull();
+    expect(intake.textContent).toContain('Est. video: $0.35 · Total: $0.39');
+    await act(async () => button('Generate turnarounds & queue', intake).click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(JSON.parse(String(request?.[1]?.body)).items).toMatchObject([{ script }]);
+  });
+
   it('previews script sections, speaker turns and timed clips, and reprices selected scripts on edit', async () => {
     await renderWorkbench();
     const intake = container.querySelector('section[aria-label="Script Intake"]')!;
@@ -246,28 +267,49 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(summary()).not.toContain('旁白');
     expect(summary()).not.toContain('画面');
     expect(summary()).toContain('Dialogue turns: 3');
-    expect(summary()).toContain('Script timing: 12s + 15s + 6s');
-    expect(summary()).toContain('Clips: 5 · 33s');
+    expect(summary()).toContain('Script timing: 12s + 15s + 6s → 4s + 4s + 6s');
+    expect(summary()).toContain('Original 33s → recommended 14s · Clips 3');
     expect(estimate()).toContain('Est. per clip: $0.07');
-    expect(estimate()).toContain('Est. video: $0.35 · Total: $0.39');
+    expect(estimate()).toContain('Est. video: $0.21 · Total: $0.25');
 
     await act(async () => button('New script', intake).click());
     await enterDialogue(editor, 'An open-ended description with no speaker cues.');
     expect(summary()).toContain('The director will plan the clips and timing.');
     expect(summary()).not.toContain('Dialogue turns');
-    expect(estimate()).toContain('Est. video: $0.73 · Total: $0.81');
+    expect(estimate()).toContain('Est. video: $0.59 · Total: $0.67');
 
     await enterDialogue(editor, '（1）4秒\n售票员：这段台词在指定的时间以内很难以自然语速完整地读完。');
-    expect(summary()).toContain('Dialogue may sound rushed.');
-    expect(estimate()).toContain('Est. video: $0.42 · Total: $0.50');
+    expect(summary()).toContain('Original 4s → recommended 7s · Clips 1');
+    expect(summary()).not.toContain('Dialogue may sound rushed.');
+    expect(estimate()).toContain('Est. video: $0.28 · Total: $0.36');
     await enterDialogue(editor, '（1）2秒\n售票员：下一站。');
-    expect(summary()).toContain('The requested timing does not fit.');
+    expect(summary()).toContain('Original 2s → recommended 4s · Clips 1');
     await enterDialogue(editor, '（1）90秒\n售票员：下一站。');
-    expect(summary()).toContain('Too many clips.');
+    expect(summary()).toContain('Original 90s → recommended 4s · Clips 1');
+    expect(summary()).not.toContain('Too many clips.');
+    await enterDialogue(editor, '（1）6秒\n售票员：下一站。');
+    expect(summary()).toContain('Clips: 1 · 6s');
+    expect(summary()).not.toContain('recommended');
     await act(async () => button('Full auto 24h', intake).click());
-    expect(estimate()).toContain('$0.50');
+    expect(estimate()).toContain('$0.36');
     await act(async () => intake.querySelector<HTMLElement>('[aria-label="Select script Script 1"]')!.click());
     expect(estimate()).toContain('$0.11');
+  });
+
+  it('distinguishes unusable timing marks from dialogue that still exceeds the clip budget', async () => {
+    await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const summary = () => intake.querySelector('.od-wa-editor-foot')?.textContent;
+    await enterDialogue(editor, '(1) 5s\nA: Hi!\nSome text with no speaker cue.');
+    expect(summary()).toContain('Some timing marks could not be used.');
+    expect(summary()).toContain('The director will plan the clips and timing.');
+    expect(summary()).not.toContain('recommended');
+    await enterDialogue(editor, '（1）15秒\n售票员：' + '下一站。'.repeat(100));
+    expect(summary()).toContain('Too many clips.');
+    expect(summary()).toContain('Dialogue may sound rushed.');
+    expect(summary()).toContain('Clips: 6 · 60s');
+    expect(summary()).not.toContain('recommended');
   });
 
   it('uses the saved shots and run model at review, and never counts pending clips as rendering', async () => {

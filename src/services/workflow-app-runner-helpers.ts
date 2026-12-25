@@ -1,4 +1,5 @@
 import { planDramaScript } from '../../shared/drama-ad-timeline.ts';
+import { timedCaptionCues } from './workflow-app-captions.ts';
 import { dialogueFromBeatLines, extractSoftRoleRoster } from './workflow-app-drama-director.ts';
 import {
   BUILTIN_WORKFLOW_APPS,
@@ -156,7 +157,7 @@ export function pad2(n: number): string {
 }
 
 function formatSrtTimestamp(totalSeconds: number): string {
-  const clamped = Math.max(0, totalSeconds);
+  const clamped = Math.round(Math.max(0, totalSeconds) * 1000) / 1000;
   const hours = Math.floor(clamped / 3600);
   const minutes = Math.floor((clamped % 3600) / 60);
   const seconds = Math.floor(clamped % 60);
@@ -164,7 +165,7 @@ function formatSrtTimestamp(totalSeconds: number): string {
   return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)},${String(millis).padStart(3, '0')}`;
 }
 
-export function buildSrtFromBeats(beats: readonly WorkflowAppPlanBeat[]): string {
+export function buildSrtFromBeats(beats: readonly WorkflowAppPlanBeat[], lockedKeywords: readonly string[] = []): string {
   let cursor = 0;
   const blocks: string[] = [];
   for (let i = 0; i < beats.length; i += 1) {
@@ -178,7 +179,9 @@ export function buildSrtFromBeats(beats: readonly WorkflowAppPlanBeat[]): string
         const from = start + line.startSec;
         const to = start + (beat.lines[index + 1]?.startSec ?? duration);
         if (to <= from) continue;
-        blocks.push(`${blocks.length + 1}\n${formatSrtTimestamp(from)} --> ${formatSrtTimestamp(to)}\n${line.text.trim()}`);
+        for (const cue of timedCaptionCues(line.text, from, to, lockedKeywords)) {
+          blocks.push(`${blocks.length + 1}\n${formatSrtTimestamp(cue.start)} --> ${formatSrtTimestamp(cue.end)}\n${cue.phrase}`);
+        }
       }
     } else if (beat.dialogue.trim()) {
       blocks.push(`${blocks.length + 1}\n${formatSrtTimestamp(start)} --> ${formatSrtTimestamp(end)}\n${beat.dialogue.trim()}`);
@@ -249,10 +252,10 @@ export function compileDramaAdPlanFallback(input: {
       : 'Story-faithful vertical short drama (9:16)',
     continuityNote: `Cast: ${castSummary}. Original dialogue & promo terms strictly locked.`,
     lockedKeywords,
-    ...(timeline.shots.length ? { sourceTimeline: true } : {}),
+    ...(timeline.shots.length ? { sourceTimeline: true, timingMode: 'smart' } : {}),
     characters,
     beats,
-    srt: buildSrtFromBeats(beats),
+    srt: buildSrtFromBeats(beats, lockedKeywords),
   };
 }
 
@@ -351,7 +354,7 @@ export function createDefaultWorkflowAppLlmPort(
           visualStyle: String(parsed.visualStyle || '9:16 vertical short drama'),
           characters,
           beats,
-          ...(timeline.shots.length ? { sourceTimeline: true } : {}),
+          ...(timeline.shots.length ? { sourceTimeline: true, timingMode: 'smart' } : {}),
           srt: !timeline.shots.length && typeof parsed.srt === 'string' && parsed.srt.trim() ? parsed.srt : buildSrtFromBeats(beats),
         };
       } catch (error) {

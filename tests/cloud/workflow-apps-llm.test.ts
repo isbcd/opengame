@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { planDramaScript } from '../../shared/drama-ad-timeline.ts';
 import {
   BUILTIN_WORKFLOW_APPS,
   extractDramaScriptSpeakers,
@@ -138,6 +139,8 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     const revoked: string[] = [];
     const pilotRequests: Array<{ url: string; method: string; auth: string | null; body: unknown }> = [];
     let pollCalls = 0;
+    const directed = sampleFairyTaleLlmJson();
+    directed.beats.push({ ...directed.beats[2], index: 4, camera: 'Close-up on the reaction' });
 
     const llm = createPilotWorkflowAppLlmPort({
       config: {
@@ -189,7 +192,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
           return Response.json({
             items: [
               { type: 'user', text: 'Analyze...' },
-              { type: 'assistant', text: `\`\`\`json\n${JSON.stringify(sampleFairyTaleLlmJson())}\n\`\`\`` },
+              { type: 'assistant', text: `\`\`\`json\n${JSON.stringify(directed)}\n\`\`\`` },
             ],
             next: null,
           });
@@ -217,7 +220,9 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
       plan.characters.map((c) => c.name),
       ['外婆', '大灰狼', '小红帽'],
     );
-    assert.equal(plan.beats.length, 3);
+    assert.equal(plan.beats.length, 4);
+    assert.equal(plan.timingMode, 'smart');
+    assert.deepEqual(plan.beats.map((beat) => beat.durationSec), [7, 6, 5, 6]);
     assert.match(plan.turnaroundPrompt ?? '', /Little Red Riding Hood/);
     assert.match(plan.srt, /番茄免费小说/);
 
@@ -233,8 +238,8 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     assert.ok(inputReq);
     const prompt = String((inputReq.body as Record<string, unknown>).text);
     assert.match(prompt, /"lockedTimeline"/);
-    assert.match(prompt, /"requiredBeatCount": 3/);
-    assert.match(prompt, /"durationSec": 10/);
+    assert.match(prompt, /"requiredBeatCount": 4/);
+    assert.match(prompt, /"plannedTotalSec": 24/);
     assert.doesNotMatch(prompt.split('Required JSON schema:')[1], /"lines"|"durationSec"|"dialogue"/);
     assert.deepEqual((inputReq.body as Record<string, unknown>).mediaPolicy, { version: 1, mode: 'forbid' });
   });
@@ -786,7 +791,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     assert.equal(characterless.characters.length, 0);
     assert.equal(characterless.beats.length, 1);
 
-    const timedExcerpt = '(1) 9s\n' + FAIRY_TALE_SCRIPT.split('\n').at(-1);
+    const timedExcerpt = '(1) 9s\n外婆对大灰狼和小红帽说：用番茄免费小说啊，等不及更新直接在这看原著，体裁特别多，关键免费无广告！';
     // End-to-end runner check: Seedance 2.6 receives generate_audio=true, adaptive duration, and compiled Chinese director prompt!
     const store = createMemoryWorkflowAppsStore();
     const submitted: Array<Record<string, unknown>> = [];
@@ -907,6 +912,16 @@ describe('Script-owned dialogue and timing', () => {
       assert.throws(() => verifyDramaSourceTimeline(script, 6, [edited, plan.beats[1]]), /mismatch/);
     }
     assert.throws(() => verifyDramaSourceTimeline(script, 6, plan.beats.slice(1)), /no longer matches/);
+  });
+
+  it('resumes a saved fixed-time plan without applying the new scheduling algorithm', () => {
+    const script = '(1) 4s\nMina: It was a long way home from the forest, but we made it before dinner.';
+    const old = planDramaScript(script, 6, 'legacy').shots.map((shot, i) => ({
+      index: i + 1, durationSec: shot.durationSec, lines: shot.lines,
+      dialogue: shot.lines.map((line) => `${line.speaker}: ${line.text}`).join('\n'),
+    }));
+    verifyDramaSourceTimeline(script, 6, old, 'legacy');
+    assert.throws(() => verifyDramaSourceTimeline(script, 6, old), /mismatch|no longer matches/);
   });
 
   it('rejects missing, extra or reversed directions and missing cast before generating media', () => {
