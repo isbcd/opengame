@@ -208,3 +208,69 @@ it('coalesces online, visible, pageshow and focus and only reads the tracked exe
   ]);
   expect(report.mock.calls.at(-1)?.[0].state).toBe('SUCCEEDED');
 });
+
+it('keeps the latest snapshot through a missing bridge and deduplicates accepted states', async () => {
+  const r = lease.reporter;
+  report.mockResolvedValueOnce({ ok: false });
+  r.created(job({ state: 'queued' }));
+  await vi.advanceTimersByTimeAsync(500);
+  vi.stubGlobal('odJobsV1', undefined);
+  r.beginPoll()!([job({ updatedAt: 2 })]);
+  window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+  vi.stubGlobal('odJobsV1', { report });
+  read.mockResolvedValue({ job: job({ updatedAt: 2 }) });
+  window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+  await vi.advanceTimersByTimeAsync(600);
+  window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+  await vi.advanceTimersByTimeAsync(600);
+  expect(report.mock.calls.map(([input]) => input.state)).toEqual(['QUEUED', 'RUNNING']);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [{ ok: false, error: { retryable: false } }, 1],
+  [{ ok: false }, 3],
+  [{ ok: true }, 1],
+] as const)('limits unsuccessful acknowledgements for %j', async (response, count) => {
+  report.mockResolvedValue(response);
+  read.mockResolvedValue({ job: job() });
+  lease.reporter.created(job());
+  for (let i = 0; i < 6; i++) {
+    await vi.advanceTimersByTimeAsync(600);
+    window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+  }
+  await vi.advanceTimersByTimeAsync(600);
+  expect(report).toHaveBeenCalledTimes(count);
+  expect(read).toHaveBeenCalledTimes(count - 1);
+});
+
+it('handles a replacement bridge becoming ready before the previous channel closes', async () => {
+  const first = Promise.withResolvers<{ ok: boolean }>();
+  report.mockReturnValueOnce(first.promise);
+  const r = lease.reporter;
+  r.created(job({ state: 'queued' }));
+  const replacement = vi.fn().mockResolvedValue(ok);
+  vi.stubGlobal('odJobsV1', { report: replacement });
+  r.ready();
+  r.beginPoll()!([job({ updatedAt: 2 })]);
+  first.resolve({ ok: false });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(replacement).toHaveBeenCalledExactlyOnceWith({
+    jobId: 'opengame/image/execution', state: 'RUNNING', progress: 0.25, seq: 1,
+  });
+  r.beginPoll()!([saved]);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(replacement).toHaveBeenLastCalledWith({ jobId: 'opengame/image/execution', state: 'SUCCEEDED', seq: 2 });
+});
+
+it.each([401, 403])('discards pending retries after status access is denied with %i', async status => {
+  report.mockResolvedValueOnce({ ok: false });
+  lease.reporter.created(job());
+  await vi.advanceTimersByTimeAsync(500);
+  read.mockRejectedValueOnce({ status });
+  window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
+  await vi.advanceTimersByTimeAsync(600);
+  lease.reporter.ready();
+  lease.reporter.beginPoll()!([saved]);
+  expect(report).toHaveBeenCalledTimes(1);
+});

@@ -665,3 +665,27 @@ it('ignores event payloads without a bridge and registers again after returning'
     vi.unstubAllGlobals();
   }
 });
+
+it.each([false, true])('keeps pre-bridge submissions only for the active page (left: %s)', async left => {
+  vi.stubGlobal('odJobsV1', undefined);
+  const report = vi.fn().mockResolvedValue({ ok: true, data: null });
+  try {
+    jobs = [job('history')];
+    await render();
+    await click('Selected picture');
+    await click('Edit as new version');
+    await click('Submit fixture task');
+    jobs = [job('history'), job('edit', 40, 'failed')];
+    await tick();
+    if (left) {
+      await act(async () => root.render(<AssetsPage active={false} />));
+      await render();
+    }
+    vi.stubGlobal('odJobsV1', { report });
+    window.dispatchEvent(new Event('od-jobs-v1-ready'));
+    await tick();
+    expect(report.mock.calls).toEqual(left ? [] : [[{ jobId: 'opengame/image/edit', state: 'FAILED', seq: 0 }]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

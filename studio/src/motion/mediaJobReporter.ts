@@ -10,7 +10,8 @@ type Entry = {
   checkedAt: number;
   revision: number;
   seq: number;
-  accepted: boolean;
+  failures: number;
+  waiting: boolean;
   sending: boolean;
   latest?: Job;
   sentAt?: number;
@@ -30,6 +31,20 @@ function stateOf(job: Job): State | undefined {
 }
 
 const heartbeat = 30_000;
+const maxFailures = 3;
+const maxActiveJobs = 16;
+
+function reportId(job: Job) {
+  if ((job.modality !== 'image' && job.modality !== 'video') || job.library?.conversationId
+    || (job.state !== 'queued' && job.state !== 'running') || !job.id) return;
+  const jobId = `opengame/${job.modality}/${job.id}`;
+  if (jobId.length > 256 || /[\x00-\x1f\x7f]/.test(jobId)) return;
+  return jobId;
+}
+
+export function queuePendingMediaJob(pending: Map<string, GenerationJob>, job: GenerationJob) {
+  if (pending.size < maxActiveJobs && reportId(job)) pending.set(job.id, job);
+}
 
 function createReporter() {
   const jobs = new Map<string, Entry>();
@@ -41,7 +56,7 @@ function createReporter() {
   let revision = 0;
 
   function schedule() {
-    const needed = document.hidden && navigator.onLine && [...jobs.values()].some(entry => entry.accepted);
+    const needed = document.hidden && navigator.onLine && [...jobs.values()].some(entry => entry.last && !entry.waiting);
     if (needed && interval === undefined) interval = setInterval(() => void refresh(), heartbeat);
     if (!needed) {
       clearInterval(interval);
@@ -51,14 +66,17 @@ function createReporter() {
 
   function flush(entry: Entry) {
     const job = entry.latest;
-    if (!job || entry.sending || entry.timer !== undefined || !navigator.onLine) return;
+    if (!job || entry.waiting || entry.sending || entry.timer !== undefined || !navigator.onLine) return;
     const state = stateOf(job);
     if (!state) return;
     const terminal = state !== 'QUEUED' && state !== 'RUNNING';
     const progress = !terminal && !job.savePending && typeof job.progress === 'number'
       && job.progress >= 0 && job.progress < 100 ? job.progress / 100 : undefined;
     const elapsed = Date.now() - (entry.sentAt ?? 0);
-    if (entry.last && elapsed < heartbeat && entry.last.state === state && entry.last.progress === progress) return;
+    if (entry.last && elapsed < heartbeat && entry.last.state === state && entry.last.progress === progress) {
+      entry.latest = undefined;
+      return;
+    }
     if (entry.sentAt !== undefined && elapsed < 500) {
       entry.timer = setTimeout(() => {
         entry.timer = undefined;
@@ -67,28 +85,39 @@ function createReporter() {
       return;
     }
     const host = desktopJobsBridge();
-    if (!host) return reset();
+    if (!host) {
+      entry.waiting = true;
+      schedule();
+      return;
+    }
     const input: Report = { jobId: entry.jobId, state, seq: entry.seq++ };
     if (progress !== undefined) input.progress = progress;
-    entry.latest = undefined;
     entry.sending = true;
     entry.sentAt = Date.now();
-    entry.last = input;
-    const signal = controller.signal;
     void (async () => {
       let accepted = false;
+      let retryable = true;
       try {
         const response = await host.report(input);
         accepted = response?.ok === true && response.data === null;
-      } catch { /* A rejected report must never affect generation. */ }
-      if (signal.aborted) return;
+        // The desktop channel also returns bare { ok: false } on close or timeout.
+        retryable = response?.ok === false && response.error?.retryable !== false;
+      } catch { /* A transport failure must never affect generation. */ }
+      if (jobs.get(job.id) !== entry) return;
       entry.sending = false;
-      if (!accepted || terminal) {
+      if (!accepted && retryable && ++entry.failures < maxFailures) {
+        // A replacement bridge can become ready before the old promise settles.
+        const current = desktopJobsBridge();
+        entry.waiting = !current || current === host;
+        if (!entry.waiting) flush(entry);
+      } else if (!accepted || terminal) {
         clearTimeout(entry.timer);
         jobs.delete(job.id);
         finished.add(job.id);
       } else {
-        entry.accepted = true;
+        entry.last = input;
+        entry.failures = 0;
+        if (entry.latest === job) entry.latest = undefined;
         flush(entry);
       }
       schedule();
@@ -108,12 +137,12 @@ function createReporter() {
 
   async function refresh(onlyMissing = false) {
     if (refreshing || !navigator.onLine || !jobs.size) return;
-    if (!desktopJobsBridge()) return reset();
+    if (!desktopJobsBridge()) return;
     refreshing = true;
     const signal = controller.signal;
     const request = ++revision;
     await Promise.all([...jobs].map(async ([jobId, entry]) => {
-      if (document.hidden && !entry.accepted) return;
+      if (document.hidden && (!entry.last || entry.waiting)) return;
       if (onlyMissing && Date.now() - entry.checkedAt < heartbeat) return;
       entry.checkedAt = Date.now();
       try {
@@ -140,9 +169,6 @@ function createReporter() {
     for (const entry of jobs.values()) {
       clearTimeout(entry.timer);
       entry.timer = undefined;
-      entry.latest = undefined;
-      entry.sending = false;
-      entry.last = undefined;
     }
     schedule();
   }
@@ -154,11 +180,20 @@ function createReporter() {
     schedule();
   }
 
+  function ready() {
+    if (!navigator.onLine || !desktopJobsBridge()) return;
+    for (const entry of jobs.values()) {
+      entry.waiting = false;
+      flush(entry);
+    }
+  }
+
   function reconnect() {
-    if (!jobs.size || !navigator.onLine) return;
-    // An offline transition can cancel the first acknowledgement. Wait until
-    // visible to reconcile that batch instead of consuming its recovery event.
-    if (document.hidden && [...jobs.values()].some(entry => !entry.accepted)) {
+    if (!jobs.size || !navigator.onLine || !desktopJobsBridge()) return;
+    // Retry an unacknowledged snapshot without starting background reads
+    // until the desktop has accepted it.
+    if (document.hidden && [...jobs.values()].some(entry => !entry.last)) {
+      ready();
       schedule();
       return;
     }
@@ -170,7 +205,12 @@ function createReporter() {
     }
     invalidate();
     lastRecovery = now;
-    void refresh();
+    const signal = controller.signal;
+    for (const entry of jobs.values()) entry.waiting = false;
+    void refresh().then(() => {
+      if (signal.aborted) return;
+      for (const entry of jobs.values()) flush(entry);
+    });
   }
 
   function visibility() {
@@ -191,6 +231,7 @@ function createReporter() {
 
   return {
     reset,
+    ready,
     beginPoll() {
       const signal = controller.signal;
       if (!navigator.onLine) return;
@@ -203,19 +244,17 @@ function createReporter() {
         }
       };
     },
-    created(job: Job) {
-      if ((job.modality !== 'image' && job.modality !== 'video') || job.library?.conversationId
-        || (job.state !== 'queued' && job.state !== 'running') || !job.id || finished.has(job.id)) return;
-      const jobId = `opengame/${job.modality}/${job.id}`;
-      if (jobId.length > 256 || /[\x00-\x1f\x7f]/.test(jobId)) return;
+    created(job: Job, latest = job) {
+      const jobId = reportId(job);
+      if (!jobId || finished.has(job.id) || latest.id !== job.id) return;
       if (!jobs.has(job.id)) {
-        if (jobs.size >= 16 || finished.size + jobs.size >= 512) return;
+        if (jobs.size >= maxActiveJobs || finished.size + jobs.size >= 512) return;
         jobs.set(job.id, {
           jobId, updatedAt: job.updatedAt, checkedAt: Date.now(), revision,
-          seq: 0, accepted: false, sending: false,
+          seq: 0, failures: 0, waiting: false, sending: false,
         });
       }
-      observe(job, ++revision);
+      observe(latest, ++revision);
     },
     dispose() {
       reset();

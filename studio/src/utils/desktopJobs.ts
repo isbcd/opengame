@@ -1,6 +1,6 @@
 export type State = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
 export type Report = { jobId: string; state: State; seq: number; progress?: number };
-type Bridge = { report(input: Report): Promise<{ ok: boolean; data?: null }> };
+type Bridge = { report(input: Report): Promise<{ ok: boolean; data?: null; error?: { retryable: boolean } }> };
 
 export function desktopJobsBridge() {
   try {

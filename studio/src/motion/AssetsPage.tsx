@@ -1,7 +1,7 @@
 import { Badge } from 'open-design-ui-studio/badge';
 import { RiAddLine, RiDeleteBinLine, RiFolderOpenLine, RiLoginBoxLine, RiUpload2Line } from 'open-design-ui-studio/icons';
 import { useHubModelMatch } from './useHubModelMatch';
-import { acquireMediaJobReporter } from './mediaJobReporter';
+import { acquireMediaJobReporter, queuePendingMediaJob } from './mediaJobReporter';
 import { hasUnseenJobOutput } from './unseenJobOutput';
 import { communityDraftSource } from './seedanceTracking';
 import { CategoryStrip } from './CategoryStrip';
@@ -350,16 +350,28 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     return () => { selectionRequest.current++; };
   }, [active, routeId, routeVersion, onAssetRoute, onError, clearPreview, selectVersion, missingVersion]);
   const mediaReporter = useRef<ReturnType<typeof acquireMediaJobReporter>>(undefined);
+  const pendingReports = useRef<Map<string, GenerationJob> | undefined>(undefined);
   const reportEpoch = getPrivateCacheEpoch();
   useLayoutEffect(() => {
     if (!active || hostedGuest) return;
+    // Only submissions from this activation may cross a late bridge installation.
+    const pending = new Map<string, GenerationJob>();
+    pendingReports.current = pending;
     const register = () => {
-      mediaReporter.current ??= acquireMediaJobReporter();
+      if (mediaReporter.current) return mediaReporter.current.reporter.ready();
+      const lease = acquireMediaJobReporter();
+      if (!lease) return;
+      mediaReporter.current = lease;
+      for (const job of pending.values()) {
+        lease.reporter.created(job, knownJobs.current.find(item => item.id === job.id));
+      }
+      pending.clear();
     };
     window.addEventListener('od-jobs-v1-ready', register);
     register();
     return () => {
       window.removeEventListener('od-jobs-v1-ready', register);
+      pendingReports.current = undefined;
       mediaReporter.current?.release();
       mediaReporter.current = undefined;
     };
@@ -367,6 +379,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const knownConversations = useRef<AssetChatSummary[]>(initialHistory?.conversations ?? []);
   knownConversations.current = conversations;
   useEffect(() => subscribePrivateCacheInvalidation(() => {
+    pendingReports.current?.clear();
     mediaReporter.current?.reporter.reset();
     knownJobs.current = [];
     knownConversations.current = [];
@@ -403,6 +416,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         setHistoryError((jobResult.status === 'rejected' && jobResult.reason?.status !== 401) || localHistoryFailed ? 'Could not load task history' : undefined);
         if (jobResult.status === 'rejected' || !Array.isArray(jobResult.value?.jobs)) {
           if (jobResult.status === 'rejected' && [401, 403].includes(jobResult.reason?.status)) {
+            pendingReports.current?.clear();
             mediaReporter.current?.reporter.reset();
           }
           if (!jobsHydrated.current) firstJobsPollFailed.current = true;
@@ -549,9 +563,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   };
   const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
     knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
-    if (mediaReporter.current && reportEpoch === getPrivateCacheEpoch()) {
-      const merged = knownJobs.current.find(item => item.id === job.id);
-      if (merged) mediaReporter.current.reporter.created(merged);
+    if (reportEpoch === getPrivateCacheEpoch()) {
+      const pending = pendingReports.current;
+      if (mediaReporter.current) {
+        mediaReporter.current.reporter.created(job, knownJobs.current.find(item => item.id === job.id));
+      } else if (pending) queuePendingMediaJob(pending, job);
     }
     setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
     setDismissedJobIds(prev => { if (!prev.has(job.id)) return prev; const next = new Set(prev); next.delete(job.id); return next; });
