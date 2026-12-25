@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,7 @@ test('API preflight and media submission share the digest-pinned SDK layer', () 
   assert.ok(layer);
   assert.match(layer, /--mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true/);
   assert.match(layer, /sh \/install-vela-sdk\.sh/);
+  assert.match(layer, /USER node\nRUN node --input-type=module .*@powerformer-internal\/vela-sdk.*\nUSER root/);
   assert.doesNotMatch(layer, /id=vela_sdk|ARG VELA_SDK_INTEGRITY/);
   assert.match(layer, /^ARG OPENDESIGN_VELA_SDK_ENABLED=false$/m);
   assert.match(layer, /^ENV OPENDESIGN_VELA_SDK_ENABLED=\$\{OPENDESIGN_VELA_SDK_ENABLED\}$/m);
@@ -65,4 +67,41 @@ printf invalid > "powerformer-internal-vela-sdk-$version.tgz"
   assert.notEqual(mismatch.status, 0);
   assert.match(mismatch.stderr, /archive integrity mismatch/);
   assert.equal(existsSync(join(dir, 'node_modules')), false);
+});
+
+test('Vela installer makes owner-only tar entries readable to the runtime user', t => {
+  if (process.platform === 'win32') return t.skip('Linux image build script');
+  const dir = mkdtempSync(join(tmpdir(), 'vela-runtime-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = readFileSync(new URL('../../scripts/install-vela-sdk.sh', import.meta.url), 'utf8');
+  const version = source.match(/^version='([^']+)'/m)?.[1];
+  assert.ok(version);
+  mkdirSync(join(dir, 'package/dist'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, 'package/package.json'), JSON.stringify({
+    name: '@powerformer-internal/vela-sdk', version, main: 'dist/index.cjs',
+  }), { mode: 0o600 });
+  writeFileSync(join(dir, 'package/dist/index.cjs'),
+    'exports.createMediaClient = () => ({ prepare() {}, submitPrepared() {} });', { mode: 0o600 });
+  const archive = join(dir, 'fixture.tgz');
+  const pack = spawnSync('tar', ['-czf', archive, 'package'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(pack.status, 0, pack.stderr);
+  const digest = createHash('sha512').update(readFileSync(archive)).digest('base64');
+  const script = join(dir, 'install.sh');
+  writeFileSync(script, source.replace(/^integrity='[^']+'/m, `integrity='sha512-${digest}'`));
+  writeFileSync(join(dir, 'npm'), `#!/bin/sh
+cp "$FIXTURE" "powerformer-internal-vela-sdk-${version}.tgz"
+`, { mode: 0o700 });
+  const installed = spawnSync('sh', [script], {
+    cwd: dir, encoding: 'utf8',
+    env: { PATH: [dir, dirname(process.execPath), '/usr/bin', '/bin'].join(':'), FIXTURE: archive,
+      OPENGAME_NPM_REGISTRY: 'https://private.invalid/' },
+  });
+  assert.equal(installed.status, 0, installed.stderr);
+  const sdk = join(dir, 'node_modules/@powerformer-internal/vela-sdk');
+  for (const path of [dirname(sdk), sdk, join(sdk, 'dist')]) {
+    assert.equal(statSync(path).mode & 0o777, 0o755, path);
+  }
+  for (const path of ['package.json', 'dist/index.cjs']) {
+    assert.equal(statSync(join(sdk, path)).mode & 0o777, 0o644, path);
+  }
 });

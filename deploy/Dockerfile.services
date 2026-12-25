@@ -193,6 +193,10 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true 
     --mount=type=bind,source=scripts/install-vela-sdk.sh,target=/install-vela-sdk.sh \
     sh /install-vela-sdk.sh \
     && { [ "$OPENDESIGN_VELA_SDK_ENABLED" = false ] || [ "$OPENDESIGN_VELA_SDK_ENABLED" = true ]; }
+# Exercise the installed package with the same user as both runtime images.
+USER node
+RUN node --input-type=module -e "import { createMediaClient } from '@powerformer-internal/vela-sdk'; if (typeof createMediaClient !== 'function') process.exit(1)"
+USER root
 ENV OPENDESIGN_VELA_SDK_ENABLED=${OPENDESIGN_VELA_SDK_ENABLED}
 
 # -----------------------------------------------------------------------------

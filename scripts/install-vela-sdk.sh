@@ -30,9 +30,13 @@ if (actual !== expected) throw new Error('Vela SDK archive integrity mismatch');
 JS
 # Only an approved, digest-pinned, self-contained npm pack may be used.
 destination=node_modules/@powerformer-internal/vela-sdk
+umask 022
 mkdir -p node_modules/@powerformer-internal
 mkdir "$destination"
 tar -xzf "$archive" --strip-components=1 -C "$destination" package/package.json package/dist
+# npm packs may retain 0600 files. The API and worker need read access as node.
+find "$destination" -type d -exec chmod 0755 {} +
+find "$destination" -type f -exec chmod 0644 {} +
 node - "$version" <<'JS'
 const pkg = require('./node_modules/@powerformer-internal/vela-sdk/package.json');
 if (pkg.name !== '@powerformer-internal/vela-sdk' || pkg.version !== process.argv[2] || Object.keys(pkg.dependencies || {}).length) {
