@@ -291,13 +291,19 @@ CMD ["node", "--experimental-strip-types", "src/entrypoints/api.ts"]
 
 # -----------------------------------------------------------------------------
 # Target 2: worker-media — media ingest, probing, thumbnails, generation, GC
-# Node + FFmpeg/ffprobe ONLY (NO Chromium)
+# Node + FFmpeg/ffprobe + fontconfig/Noto CJK fonts for subtitle burn-in (NO Chromium)
 # -----------------------------------------------------------------------------
 FROM prod-base AS worker-media
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ffmpeg \
+    fontconfig \
   && rm -rf /var/lib/apt/lists/*
+
+COPY --from=fonts-catalog --chown=node:node /app/fonts /app/fonts
+RUN printf '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n  <dir>/app/fonts</dir>\n</fontconfig>\n' \
+      > /etc/fonts/conf.d/99-openmotion-fonts.conf \
+  && fc-cache -f
 
 ENV NODE_ENV=production \
     WORKER_ROLE=media \
@@ -305,7 +311,9 @@ ENV NODE_ENV=production \
     HYPERFRAMES_FFMPEG_PATH=/usr/bin/ffmpeg \
     HYPERFRAMES_FFPROBE_PATH=/usr/bin/ffprobe \
     HOME=/tmp \
-    TMPDIR=/tmp
+    TMPDIR=/tmp \
+    XDG_CACHE_HOME=/tmp/.cache \
+    XDG_CONFIG_HOME=/tmp/.config
 
 USER node
 ENTRYPOINT ["tini", "--"]

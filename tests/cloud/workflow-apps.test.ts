@@ -26,6 +26,7 @@ import {
   buildFfmpegSubtitleBurnArgs,
   buildFfprobeClipArgs,
   buildStitchSubprocessEnv,
+  selectPreferredCjkFontFamily,
 } from '../../src/services/workflow-app-stitcher.ts';
 import { createMemoryWorkflowAppsStore } from '../../src/services/workflow-apps-store.ts';
 
@@ -1050,5 +1051,41 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     );
     assert.equal(after?.status, 'failed');
     assert.match(after?.errorMessage ?? '', /Unsupported atomic_chain step kind "llm"/);
+  });
+
+  it('selects preferred CJK subtitle font, wires fontsdir/FontName, and ships fontconfig + /app/fonts in worker-media', async () => {
+    assert.equal(selectPreferredCjkFontFamily(''), null);
+    assert.equal(
+      selectPreferredCjkFontFamily('DejaVu Sans\nNoto Serif CJK SC,Noto Sans CJK SC\nAR PL UMing CN\n'),
+      'Noto Sans CJK SC',
+    );
+    assert.equal(
+      selectPreferredCjkFontFamily('Songti SC\nPingFang SC\n'),
+      'PingFang SC',
+    );
+    assert.equal(
+      selectPreferredCjkFontFamily("Custom'Font:Bad,Name\n"),
+      'CustomFontBad',
+    );
+
+    const subArgs = buildFfmpegSubtitleBurnArgs('/tmp/clean.mp4', '/tmp/subs.srt', '/tmp/final.mp4', {
+      fontName: 'Noto Sans CJK SC',
+      fontsDir: '/app/fonts/noto',
+    });
+    const vfIdx = subArgs.indexOf('-vf');
+    assert.ok(vfIdx >= 0);
+    const vf = subArgs[vfIdx + 1] ?? '';
+    assert.match(vf, /:fontsdir='\/app\/fonts\/noto':/);
+    assert.match(vf, /FontName=Noto Sans CJK SC,/);
+    assert.equal(subArgs[subArgs.indexOf('-protocol_whitelist') + 1], 'file');
+
+    const dockerfile = await readFile(path.resolve('deploy/Dockerfile.services'), 'utf8');
+    const mediaStageStart = dockerfile.indexOf('FROM prod-base AS worker-media');
+    const renderStageStart = dockerfile.indexOf('FROM prod-base AS worker-render');
+    assert.ok(mediaStageStart >= 0 && renderStageStart > mediaStageStart);
+    const mediaStage = dockerfile.slice(mediaStageStart, renderStageStart);
+    assert.match(mediaStage, /\bfontconfig\b/);
+    assert.match(mediaStage, /COPY --from=fonts-catalog --chown=node:node \/app\/fonts \/app\/fonts/);
+    assert.match(mediaStage, /fc-cache -f/);
   });
 });

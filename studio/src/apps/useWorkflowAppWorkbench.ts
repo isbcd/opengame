@@ -378,10 +378,11 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
   const draftTitle = (draft: DraftScriptItem) =>
     draft.title.trim() || t('Script {num}', { num: drafts.indexOf(draft) + 1 });
 
-  const handleFilesSelected = async (files: FileList | null) => {
+  const handleFilesSelected = async (files: readonly File[] | FileList | null) => {
     if (!files || files.length === 0) return;
+    const fileArray = Array.from(files);
     const parsed: DraftScriptItem[] = [];
-    for (const file of Array.from(files)) {
+    for (const file of fileArray) {
       try {
         const result = await parseScriptFileLocally(file);
         parsed.push({
@@ -391,7 +392,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
           selected: true,
         });
       } catch (error) {
-        showToast(error instanceof Error ? error.message : String(error));
+        showToast(error instanceof Error ? error.message : String(error), 'error', 'feedback');
       }
     }
     if (parsed.length > 0) {
