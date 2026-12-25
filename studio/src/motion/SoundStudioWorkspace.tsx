@@ -16,7 +16,6 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { formatTime } from '../utils/formatTime';
 import type { useAssetBrowser } from './AssetBrowser';
-import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
 import { openEntitlementModal } from './entitlementModalBus';
 import type { AssetDraft } from './AssetComposer';
 import type { StudioCreation } from './CreativeWorkspace';
@@ -755,7 +754,7 @@ export function SoundStudioWorkspace({
 
   const hasQueryOrSource = Boolean(browser.query.trim() || browser.source !== 'all');
   const hasFilters = Boolean(hasQueryOrSource || typeFilter !== 'all');
-  const libraryEmpty = browser.data !== undefined && browser.data.total === 0 && !hasFilters;
+  const libraryEmpty = (guestLibrary || (browser.data !== undefined && browser.data.total === 0)) && !hasFilters;
   const starterTab: SoundLiveTabId | null = typeFilter === 'music' || typeFilter === 'sfx' || typeFilter === 'speech'
     ? typeFilter
     : libraryEmpty && (activeTab === 'music' || activeTab === 'sfx' || activeTab === 'speech' || activeTab === 'voice-clone')
@@ -763,7 +762,7 @@ export function SoundStudioWorkspace({
       : null;
   const showStarters = Boolean(
     starterTab
-    && browser.data !== undefined
+    && (guestLibrary || browser.data !== undefined)
     && streamEntries.length === 0
     && !hasQueryOrSource,
   );
@@ -1322,7 +1321,15 @@ export function SoundStudioWorkspace({
 
               <main className="om-sound-content">
                 <section className="om-sound-section om-sound-library-section" aria-label={t('Audio library')}>
-                  {guestLibrary ? <AssetsGuestEmptyState /> : browser.error && streamEntries.length === 0 ? (
+                  {guestLibrary && streamEntries.length === 0 ? (hasQueryOrSource ? (
+                    <div className="om-empty om-sound-state-box">
+                      <RiSearchLine size={28} />
+                      <h2 className="om-subtitle">{t('No matching assets')}</h2>
+                      <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={clearAllFilters}>
+                        {t('Clear filters')}
+                      </Button>
+                    </div>
+                  ) : null) : browser.error && streamEntries.length === 0 ? (
                     <div className="om-empty om-sound-state-box">
                       <RiErrorWarningLine size={28} />
                       <p>{t('Could not load assets')}</p>

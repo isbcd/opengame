@@ -1,6 +1,6 @@
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
 import { HorizontalRail } from './HorizontalRail';
 import { collectionFacet, industryCollection } from './templateCollections';
@@ -676,7 +676,6 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   const { showHero: showBlackFridayHero, showYearEndHero, expire: expireHeroCampaign } = props.campaign;
   const community = exploreCommunities.find(item => item.id === props.filters.community);
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
-  const knownCloudGuest = useIsKnownCloudGuest();
   const isExploreHome = !community && !props.filters.medium;
   const showHotGames = showYearEndHero && gamesEnabled;
   const { config: exploreConfig } = useExplorePageConfig(locale, isExploreHome);
@@ -758,7 +757,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
       <SectionErrorBoundary resetKey={locale}>
         <MotionTemplateShelf root={homeTemplatesRoot} active={props.active} maxItems={8} onOpenSkill={props.onSkill} tracking={{ page: 'explore', area: 'explore_feed' }} />
       </SectionErrorBoundary>
-      {!knownCloudGuest && props.onSelectDesignScene && props.onOpenDesignProject && (
+      {props.onSelectDesignScene && props.onOpenDesignProject && (
         <Suspense fallback={null}>
           <SectionErrorBoundary resetKey={locale}>
             <HomeDesignShelf active={props.active} onSelectDesignScene={props.onSelectDesignScene} onOpenProject={props.onOpenDesignProject} />

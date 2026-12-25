@@ -121,3 +121,53 @@ it('renders a guest landing card without mounting the OpenTV iframe when signed 
     vi.restoreAllMocks();
   }
 });
+
+it('lets signed-out guests browse workflow and interactive drama templates and redirects on Use template', async () => {
+  mockAccount = { state: 'signed-out' };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    await act(async () => {
+      root.render(<TvStudioPage active subPath="/" />);
+    });
+    expect(container.querySelector('iframe')).toBeNull();
+    const cards = [...container.querySelectorAll<HTMLElement>('[data-tv-guest-template]')];
+    expect(cards.length).toBeGreaterThanOrEqual(10);
+    const covers = [...container.querySelectorAll<HTMLImageElement>('.om-tv-guest-cover img')].map(img => img.getAttribute('src'));
+    expect(covers.some(src => src?.includes('/api/opentv/covers/neon-rain.jpg'))).toBe(true);
+    expect(covers.some(src => src?.includes('/api/opentv/stills/ig-midnight-station.webp'))).toBe(true);
+
+    // Filter tabs narrow to Short Drama Workflows vs Interactive Episodes.
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.map(tab => tab.textContent)).toEqual([
+      expect.stringContaining('All templates'),
+      'Short Drama Workflows',
+      'Interactive Episodes',
+    ]);
+    await act(async () => tabs[1].click());
+    expect(container.querySelectorAll('[data-tv-guest-template]').length).toBe(4);
+    await act(async () => tabs[2].click());
+    expect(container.querySelectorAll('[data-tv-guest-template]').length).toBe(7);
+
+    // Clicking "Use template" on a workflow card redirects to login with template returnTo.
+    await act(async () => tabs[1].click());
+    const firstWorkflowUseBtn = container.querySelector<HTMLButtonElement>('[data-tv-guest-template="tpl-short-drama-9x16"] button')!;
+    expect(firstWorkflowUseBtn.textContent).toContain('Use template');
+    await act(async () => firstWorkflowUseBtn.click());
+    expect(assign).toHaveBeenCalledTimes(1);
+    const loginUrl = new URL(String(assign.mock.calls[0][0]), window.location.origin);
+    expect(loginUrl.searchParams.get('returnTo')).toBe('/studios/tv/featured?template=tpl-short-drama-9x16');
+    expect(recordAuthReturnExpectation).toHaveBeenLastCalledWith({
+      returnTo: '/studios/tv/featured?template=tpl-short-drama-9x16',
+      entryType: 'tv',
+      hookId: 'template_use',
+    });
+  } finally {
+    mockAccount = { activeWorkspace: workspace };
+    await act(async () => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+  }
+});

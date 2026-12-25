@@ -36,7 +36,6 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
   onOpenProject: (projectId: string) => void;
 }) {
   const { t } = useI18n();
-  const knownCloudGuest = useIsKnownCloudGuest();
   const accountEpoch = useCloudAccountEpoch();
   const [scenario, setScenario] = useState<DesignScenarioId | 'all'>('all');
   const [templates, setTemplates] = useState<DesignTemplateSummary[] | null>(null);
@@ -45,7 +44,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
   const [nearView, setNearView] = useState(() => typeof IntersectionObserver === 'undefined');
 
   useEffect(() => {
-    if (nearView || knownCloudGuest) return;
+    if (nearView) return;
     const node = sectionRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') {
       setNearView(true);
@@ -62,16 +61,10 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [nearView, knownCloudGuest]);
+  }, [nearView]);
 
   useEffect(() => {
-    if (knownCloudGuest || !nearView) {
-      if (knownCloudGuest) {
-        setTemplates(null);
-        setFailed(false);
-      }
-      return;
-    }
+    if (!nearView) return;
     let live = true;
     setTemplates(null);
     setFailed(false);
@@ -79,7 +72,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
       .then(res => { if (live) setTemplates(Array.isArray(res?.items) ? res.items.slice(0, HOME_LIMIT) : []); })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [scenario, knownCloudGuest, nearView, accountEpoch]);
+  }, [scenario, nearView, accountEpoch]);
 
   const openAll = () => {
     reportCreativeClick('explore', 'explore_feed', 'view_all_templates', { studio: 'design' });
@@ -89,8 +82,6 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
   const categories: readonly (readonly [DesignScenarioId | 'all', string])[] = [['all', 'All'],
     ...SCENARIOS.map(id => [id, findDesignScenario(id)?.label ?? id] as const)];
   const items = templates ?? [];
-
-  if (knownCloudGuest) return null;
 
   return <ExploreShelf<DesignScenarioId | 'all'> sectionRef={sectionRef} title="Design templates" categoriesLabel="Design scenarios" categories={categories} selected={scenario}
     onCategory={next => {

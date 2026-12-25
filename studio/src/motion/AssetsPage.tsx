@@ -239,7 +239,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const isVideoStudio = Boolean(studio && studio.destination.studio.id === 'cinema' && studio.destination.scene.modality === 'video');
   const videoPanels = Boolean(studio?.setSceneTabsHost && creating && !selected && !narrowWorkspace);
   const panelViewTabs = videoPanels || (isImageDockStudio && !narrowWorkspace);
-  const hasGuide = Boolean(studio?.destination.landing || layout === 'workbench' || isImageDockStudio || draft.guideExample);
+  const hasGuide = Boolean(studio?.destination.landing || layout === 'workbench' || isImageDockStudio || isVideoStudio || draft.guideExample);
   const pageRef = useRef<HTMLDivElement>(null);
   const videoPickerAnchor = useRef<HTMLSpanElement>(null);
   const pickerSession = useRef(0);
@@ -691,11 +691,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       return b.createdAt - a.createdAt;
     });
   }, [jobs, studioModality, studio, kind, sessionJobIds, dismissedJobIds, savedVersions, browser.query, browser.source]);
-  // Cloud guests have no personal history to inspect, and signed-in users with a confirmed empty
-  // image history default to the guide. An explicit tab selection always wins.
+  // Cloud guests have no personal history to inspect, so both Image and Video studios default
+  // to the guide across landing and sub-scenes; signed-in users with a confirmed empty history
+  // also default to the guide. An explicit tab selection always wins.
   const defaultGuide = isImageDockStudio
     ? hostedGuest || (browser.data?.total === 0 && !placeholderJobs.length && !browser.query && !browser.stale && !browser.error)
-    : studio?.destination.landing || (!isVideoStudio && Boolean(draft.guideExample)) || browser.data?.total === 0;
+    : isVideoStudio
+      ? hostedGuest || Boolean(studio?.destination.landing) || (browser.data?.total === 0 && !placeholderJobs.length && !browser.query && !browser.stale && !browser.error)
+      : studio?.destination.landing || Boolean(draft.guideExample) || browser.data?.total === 0;
   const guide = hasGuide && (studioTab ? studioTab === 'guide' : Boolean(defaultGuide));
   const activePlaceholderCount = useMemo(
     () => placeholderJobs.filter(job => job.state === 'queued' || job.state === 'running').length,
@@ -1067,6 +1070,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const openAccount = useCallback(() => {
     if (chrome?.openAccountSettings) chrome.openAccountSettings();
     else window.location.assign(publicUrl(workspacePageHref(window.location.href, { settings: 'account', assets: false })));
+  }, [chrome]);
+  const openExplore = useCallback(() => {
+    if (chrome?.openHome) chrome.openHome();
+    else window.location.assign(publicUrl(workspacePageHref(window.location.href, { explore: true, assets: false })));
   }, [chrome]);
   useAssetsTabSync({ enabled: !studio && active, setStudioProjectView, setKind });
   const [designScenarioFilter, setDesignScenarioFilter] = useState<string | null>(null);
@@ -1451,7 +1458,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
             onToast={(message, tone) => toast.showToast(message, tone, 'feedback')}
           />
         </Suspense>
-      ) : signedOutLibrary && cloudWeb ? <AssetsGuestEmptyState /> : localGuestEntry ? (
+      ) : signedOutLibrary && cloudWeb ? <AssetsGuestEmptyState onExplore={openExplore} /> : localGuestEntry ? (
         <section className="om-assets-guest-empty" aria-label={t('Sign in to generate with OpenDesign models')}>
           <div className="om-assets-guest-icon" aria-hidden="true"><RiFolderOpenLine size={28} /></div>
           <h2 className="om-title">{t('Sign in to generate with OpenDesign models')}</h2>
