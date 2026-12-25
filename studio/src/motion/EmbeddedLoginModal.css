@@ -77,11 +77,10 @@
 
 @media (width < 640px) {
   [data-motion-studio] .om-embedded-auth[data-hosted-login] {
-    inset: 0;
     margin: 0;
     width: 100%;
     max-width: none;
-    height: 100dvh;
+    height: calc(100dvh - var(--om-desktop-safe-top, 0px));
     max-height: none;
     border: 0;
     border-radius: 0;

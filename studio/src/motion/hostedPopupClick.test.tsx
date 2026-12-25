@@ -24,10 +24,11 @@ vi.mock('./hostedPopupLogin', () => ({
     };
   },
 }));
+const password = vi.hoisted(() => vi.fn(async (): Promise<void> => { throw { code: 'INVALID_EMAIL_OR_PASSWORD' }; }));
 vi.mock('../api/directEmail', () => ({
-  directEmail: () => ({ transport: {
+  directEmail: () => ({ finish: vi.fn(), transport: {
     start: async () => ({ kind: 'password' }),
-    password: async () => { throw { code: 'INVALID_EMAIL_OR_PASSWORD' }; },
+    password,
   } }),
 }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
@@ -132,7 +133,7 @@ it.each(['email', 'provider', 'cancel', 'change address', 'provider retry', 'sta
   },
 );
 
-it.each(['email', 'failed email', 'provider', 'retry', 'blocked', 'mismatch', 'cancel'])(
+it.each(['email', 'failed email', 'retry email', 'provider', 'retry', 'blocked', 'mismatch', 'cancel'])(
   'hands generation to the original confirmed login or blocked popup only (%s)', async method => {
     const host = document.body.appendChild(document.createElement('div'));
     const root = createRoot(host);
@@ -144,7 +145,12 @@ it.each(['email', 'failed email', 'provider', 'retry', 'blocked', 'mismatch', 'c
       if (email) {
         const submit = () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         await act(async () => { submit(); });
-        if (method === 'failed email') await act(async () => { submit(); });
+        if (method === 'failed email' || method === 'retry email') await act(async () => { submit(); });
+        if (method === 'retry email') {
+          password.mockResolvedValueOnce(undefined);
+          await act(async () => { submit(); });
+          expect(password).toHaveBeenCalledTimes(2);
+        }
       } else {
         const provider = host.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!;
         await act(async () => provider.click());
@@ -160,7 +166,7 @@ it.each(['email', 'failed email', 'provider', 'retry', 'blocked', 'mismatch', 'c
       }
       expect(resume.mock.calls).toEqual(method === 'blocked' ? [['redirect']] :
         method === 'mismatch' ? [['interrupted']] :
-        method === 'email' || method === 'provider' ? [['popup', { state: 'signed-in' }]] : []);
+        method === 'email' || method === 'retry email' || method === 'provider' ? [['popup', { state: 'signed-in' }]] : []);
     } finally {
       act(() => root.unmount());
       host.remove();

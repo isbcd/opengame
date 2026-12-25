@@ -612,3 +612,26 @@ it.each(['unverified', 'expired', 'signed out'])('never shows a previous %s logi
     setPrivateSwrIdentity(null);
   }
 });
+
+it.each(['cancelled', 'expired', 'logged out', 'unknown return'])(
+  'restores a ticketed draft only to the same guest after explicit cancellation (%s)', async outcome => {
+    const { setPrivateSwrIdentity } = await import('../motion/swrCache');
+    setPrivateSwrIdentity(null);
+    const previous = window.location.href;
+    window.history.replaceState(null, '', outcome === 'unknown return' ? '/agent' : '/agent?auth_cancelled=1');
+    try {
+      writeStorage('session', DRAFT_KEY, JSON.stringify({
+        text: 'Unsent guest message', sendTicket: 'blocked', returnTo: '/agent',
+        savedAt: Date.now() - (outcome === 'expired' ? 31 * 60_000 : 0),
+        revision: outcome === 'logged out' ? 'prior' : localStorage.getItem('om:studio-logout-revision'),
+      }));
+      const { onSend } = render(undefined, undefined, { mode: null });
+      await flush();
+      expect(container!.textContent!.includes('Unsent guest message')).toBe(outcome === 'cancelled');
+      expect(onSend).not.toHaveBeenCalled();
+      expect(readStorage('session', DRAFT_KEY)).toBeNull();
+    } finally {
+      window.history.replaceState(null, '', previous);
+    }
+  },
+);

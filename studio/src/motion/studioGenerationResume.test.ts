@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { armGuestStudioAutoSubmit, cancelAuthPendingIntent, savePersistedStudioDraft } from './authRecoveryStore';
-import { prepareGenerationResume, consumeGenerationResume } from './studioGenerationResume';
+import { armGuestStudioAutoSubmit, cancelAuthPendingIntent, consumeAuthCancelledFromUrl, savePersistedStudioDraft } from './authRecoveryStore';
+import { prepareGenerationResume, consumeGenerationResume, usesGenerationDialog } from './studioGenerationResume';
 import { readPersistedStudioDrafts } from './authRecoveryStore';
 import { setPrivateSwrIdentity } from './swrCache';
 
@@ -106,6 +106,16 @@ describe.each(['image', 'audio'] as const)('%s guest generation', modality => {
     expect(readPersistedStudioDrafts()[key]).toMatchObject({ prompt: 'Morning' });
   });
 
+  it('keeps the guest prompt and revokes the ticket on full-page cancellation', async () => {
+    expect(click()('redirect')).toBeTypeOf('string');
+    history.replaceState(null, '', '/create?auth_cancelled=1');
+    expect(consumeAuthCancelledFromUrl()).toBe(true);
+    await consume();
+    expect(submit).not.toHaveBeenCalled();
+    expect(readPersistedStudioDrafts()[key]).toMatchObject({ prompt: 'Morning' });
+    expect(sessionStorage.getItem('om:guest-studio-autosubmit')).toBeNull();
+  });
+
   it('leaves legacy redirect submission synchronous', () => {
     armGuestStudioAutoSubmit(key, 'model');
     void consume();
@@ -118,6 +128,26 @@ it.each(['image', 'audio'] as const)('does not adopt a %s redirect without a suc
   savePersistedStudioDraft('draft', draft);
   prepareGenerationResume('draft', 'model', draft)('redirect');
   setPrivateSwrIdentity({ userId: 'unrelated', workspaceId: 'other' });
+  const submit = vi.fn();
+  await consumeGenerationResume('draft', 'model', draft, false, submit, vi.fn());
+  expect(submit).not.toHaveBeenCalled();
+  expect(readPersistedStudioDrafts().draft).toBeUndefined();
+});
+
+it('keeps the existing desktop auto-submit path even when cloud markup offers a dialog', async () => {
+  const platform = await import('../utils/platformHost');
+  const desktop = vi.spyOn(platform, 'isDesktopApp').mockReturnValue(true);
+  expect(usesGenerationDialog()).toBe(false);
+  desktop.mockReturnValue(false);
+  expect(usesGenerationDialog()).toBe(true);
+});
+
+it('does not carry an interrupted exchange into another successful sign-in', async () => {
+  const draft = { modality: 'image' as const, prompt: 'Private', references: [] };
+  savePersistedStudioDraft('draft', draft);
+  const ticket = prepareGenerationResume('draft', 'model', draft)('interrupted');
+  sessionStorage.setItem('om:studio-login-success', JSON.stringify({ ticket, user: 'first', workspace: 'ws' }));
+  setPrivateSwrIdentity(identity);
   const submit = vi.fn();
   await consumeGenerationResume('draft', 'model', draft, false, submit, vi.fn());
   expect(submit).not.toHaveBeenCalled();

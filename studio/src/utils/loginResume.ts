@@ -54,6 +54,13 @@ export function redirectOwner(ticket: string, revision: string | null | undefine
   } catch { return null; }
 }
 
+// The auth recovery hook can strip the flag before the composer mounts.
+export function cancelledLoginReturn() {
+  const navigation = performance.getEntriesByType('navigation')[0];
+  return [window.location.href, navigation?.name].some(url =>
+    url && new URL(url).searchParams.get('auth_cancelled') === '1');
+}
+
 export function takeReceipt(ticket: string) {
   const receipt = JSON.parse(readStorage('session', receiptKey) ?? 'null');
   if (receipt?.ticket !== ticket) return false;

@@ -120,6 +120,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const committed = useRef(false);
   // The signal identifies one email attempt in memory. A restart cannot reclaim a consumed click.
   const interactionOwner = useRef<'guest' | AbortSignal | null>('guest');
+  const passwordRefused = useRef(false);
   const openingProviderStarted = useRef(false);
   const providerBusy = useRef(false);
   const automatic = Boolean(props.onGenerationLogin || props.onAgentLogin);
@@ -199,6 +200,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     providerBusy.current = false;
     setEmailExpired(false);
     setProviderFailed(false);
+    passwordRefused.current = false;
     if (!props.open) { openingProviderStarted.current = false; interactionOwner.current = 'guest'; setSavedEmail(''); return; }
     setConfiguration(null);
     setFailed(recordingBlocked.current);
@@ -248,7 +250,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           interactionOwner.current = null;
           const mayResume = result.method === 'provider'
             ? owner === 'guest'
-            : owner === attempt.signal && result.ownerEpoch !== undefined
+            : !passwordRefused.current && owner === attempt.signal && result.ownerEpoch !== undefined
               && current.onAuthSuccess === originalInteraction && isCurrentPrivateStorageEpoch(result.ownerEpoch);
           if (mayResume && agent && agent === current.onAgentLogin) agent(account);
           else if (mayResume && generation && generation === current.onGenerationLogin) generation('popup', account);
@@ -404,7 +406,13 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         }} transport={direct?.transport ?? transport}
           theme={theme} compact={!showcaseVisible}
           onAuthenticated={direct?.finish ?? authenticated}
-          onEmailFailure={automatic ? cancelInteraction : undefined}
+          onEmailFailure={automatic ? retryPassword => {
+            // Only the same email flow can accept a corrected password. A restart or
+            // account change retires its signal and cannot re-arm the opening click.
+            if (retryPassword) passwordRefused.current = true;
+            else cancelInteraction();
+          } : undefined}
+          onPasswordAccepted={() => { passwordRefused.current = false; }}
           onEmailStart={direct ? address => {
             setProviderFailed(false);
             if (openingProviderStarted.current) cancelInteraction();

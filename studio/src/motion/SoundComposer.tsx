@@ -1,5 +1,4 @@
-import { hostedPopupApi } from '../utils/hostedPopup';
-import { consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
+import { consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -427,7 +426,7 @@ export function SoundComposer({
     savePersistedStudioDraft(soundDraftKey, draft);
     if ((modelId || preferred) && draft.prompt.trim() && !promptTooLong && referencesReady) {
       const model = modelId ?? preferred?.id;
-      if (hostedPopupApi) resume = prepareGenerationResume(soundDraftKey, model, draft);
+      if (usesGenerationDialog()) resume = prepareGenerationResume(soundDraftKey, model, draft);
       else armGuestStudioAutoSubmit(soundDraftKey, model);
       armedSignInRef.current = { draftKey: soundDraftKey, returnTo: currentReturnToPath() };
     } else {

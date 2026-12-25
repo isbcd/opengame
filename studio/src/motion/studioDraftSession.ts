@@ -64,7 +64,7 @@ export function bindStudioStorage(storage: Storage, shared: Storage | null, scop
   else if (scope) {
     // A login in another tab must not adopt an abandoned full-page generation.
     const pending = JSON.parse(storage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY) ?? 'null');
-    if (pending?.ticket && !redirectOwner(pending.ticket, pending.revision)) {
+    if (pending?.ticket && (pending.reviewOnly || !redirectOwner(pending.ticket, pending.revision))) {
       const drafts = JSON.parse(storage.getItem(STUDIO_DRAFTS_STORAGE_KEY) ?? '{}');
       delete drafts[pending.draftKey];
       storage.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(drafts));

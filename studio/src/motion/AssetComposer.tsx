@@ -1,5 +1,4 @@
-import { hostedPopupApi } from '../utils/hostedPopup';
-import { consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
+import { consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -661,7 +660,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       savePersistedStudioDraft(draftKey, draftToPersist);
       if (promptReady && draft.references.length >= minimumReferences) {
         const model = modelId || parameterModel?.id;
-        if (hostedPopupApi && draft.modality === 'image') resume = prepareGenerationResume(draftKey, model, draftToPersist);
+        if (usesGenerationDialog() && draft.modality === 'image') resume = prepareGenerationResume(draftKey, model, draftToPersist);
         else armGuestStudioAutoSubmit(draftKey, model);
         armedSignInRef.current = { draftKey, returnTo: currentReturnToPath() };
       } else {

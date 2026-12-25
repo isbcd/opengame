@@ -1,4 +1,11 @@
-import { claimTicket, issueTicket, takeReceipt } from '../utils/loginResume';
+import { claimTicket, issueTicket, takeReceipt, type SendOwner } from '../utils/loginResume';
+
+// Keep the verified binding on both chat creation and the legacy first-turn call.
+export type LoginSubmission = {
+  binding: { owner: SendOwner };
+  resumed: true;
+  conflict?: boolean;
+};
 
 const redirectKey = 'om:sa-login-return.v1';
 

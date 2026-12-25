@@ -4,6 +4,8 @@ import {
   readPendingGuestStudioAutoSubmit, PENDING_DRAFT_TTL_MS, readPersistedStudioDrafts,
 } from './authRecoveryStore';
 import { useRef, useState } from 'react';
+import { isDesktopApp } from '../utils/platformHost';
+import { hostedPopupApi } from '../utils/hostedPopup';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 import { getPrivateAccountLeaveEpoch } from './swrCache';
 import { claimTicket, confirmedOwner, issueTicket, logoutRevision, ownsSend, redirectOwner, takeReceipt, type SendOwner } from '../utils/loginResume';
@@ -13,6 +15,11 @@ export type GenerationResume = (mode: 'popup' | 'redirect' | 'interrupted', acco
 export type GenerationClaim = { owner: SendOwner; requestIds: string[]; model: string; input: string; draftKey: string };
 // An in-place confirmation cannot survive a document reload.
 let popup: { ticket: string; owner: SendOwner } | undefined;
+
+// The desktop bridge starts its own external flow and never opens the Studio dialog.
+export function usesGenerationDialog() {
+  return Boolean(hostedPopupApi) && !isDesktopApp();
+}
 
 export function useGenerationClaim() {
   const waiting = useRef(false);

@@ -168,9 +168,10 @@ import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { hostedPopupApi } from '../utils/hostedPopup';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
-import { claimAgentReturn, issueAgentReturn } from './guestAgentSend';
-import { confirmedOwner, logoutRevision, ownsDraft, ownsSend, redirectOwner, type DraftOwner, type SendOwner } from '../utils/loginResume';
+import { claimAgentReturn, issueAgentReturn, type LoginSubmission } from './guestAgentSend';
+import { cancelledLoginReturn, confirmedOwner, logoutRevision, ownsDraft, ownsSend, redirectOwner, type DraftOwner, type SendOwner } from '../utils/loginResume';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { useAccountSummary } from '../motion/AccountSettings';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
@@ -447,7 +448,7 @@ export function ConversationStream({
       overrideAttachments?: SuperAgentResourceAttachment[];
       initialArtifact?: Partial<SuperAgentArtifact>;
       followUpBehavior?: SuperAgentFollowUpMode;
-      guestOwner?: SendOwner;
+      submission?: LoginSubmission;
       /** One ID for creating the game, the conversation and the first turn, so a resend finds all three again. */
       requestId?: string;
       keepDraftAttachments?: boolean;
@@ -1693,9 +1694,12 @@ export function ConversationStream({
   // A text backup alone never authorizes a send. A blocked popup can also carry a single-use ticket.
   // A hosted redirect can mount before the account summary arrives. Wait for the owner
   // reset before consuming the draft. A confirmed guest can also return after cancellation.
+  // A persisted SWR key may still name the last user. Wait for the shell's live summary
+  // before exposing any owned text, even on a cold load that missed all storage events.
+  const { account: liveAccount } = useAccountSummary({ eager: false, enabled: false });
   const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
   useEffect(() => {
-    if (!active || awaitingCloudIdentity) return;
+    if (!active || awaitingCloudIdentity || submittingRef.current) return;
     let saved: GuestSendDraft | null = null;
     let returnOwner: SendOwner | null = null;
     try {
@@ -1704,10 +1708,24 @@ export function ConversationStream({
       saved = JSON.parse(raw) as GuestSendDraft;
       if (!saved || (saved.returnTo && !matchesAuthReturnPath(saved.returnTo))) return;
       if (typeof saved.text !== 'string') return;
-      if (saved.sendTicket || saved.owner || saved.reviewOwner) {
+      if (saved.sendTicket && !saved.owner && !saved.reviewOwner && cloudGuest && cancelledLoginReturn() &&
+          !getPrivateSwrIdentity() && saved.revision === logoutRevision() &&
+          saved.savedAt && Date.now() - saved.savedAt < agentTtl) {
+        // Cancelling back into the originating guest tab restores only the editor.
+        writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
+        saved.sendTicket = undefined;
+      } else if (saved.sendTicket || saved.owner || saved.reviewOwner) {
+        // An interrupted exchange cannot transfer a previous user's text to a later login.
+        if (saved.reviewOwner && !saved.owner) {
+          writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
+          notifyUnsent(t('Your account or workspace changed. Review your draft before sending.'));
+          return;
+        }
         if (saved.sendTicket) returnOwner = redirectOwner(saved.sendTicket, saved.revision);
         const owner = saved.owner ?? returnOwner;
-        if (!owner || cloudGuest || !ownsDraft(owner) || !saved.savedAt || Date.now() - saved.savedAt >= agentTtl) {
+        if (owner && !cloudGuest && getCachedCloudDisklessMode() && !liveAccount) return;
+        if (!owner || cloudGuest || !ownsDraft(owner) || !saved.savedAt || Date.now() - saved.savedAt >= agentTtl ||
+            (liveAccount && (liveAccount.userId !== owner.user || liveAccount.activeWorkspace?.id !== owner.workspace))) {
           writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
           return;
         }
@@ -1797,7 +1815,7 @@ export function ConversationStream({
       }, { viewKey: `guest_draft_resumed:${restoredWorkId ?? saved.modeId ?? 'default'}`, studio: picked ? 'game' : routeCtx.studio });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- embedded sign-in changes guest state without remounting
-  }, [active, cloudGuest, awaitingCloudIdentity, gameDraftReady]);
+  }, [active, cloudGuest, awaitingCloudIdentity, gameDraftReady, liveAccount?.userId, liveAccount?.activeWorkspace?.id]);
 
   const isExplicitProjectTemplate = (item: SuperAgentResourceAttachment) =>
     item.kind === 'design-template' || item.kind === 'motion-template';
@@ -2172,8 +2190,9 @@ export function ConversationStream({
     applyComposerDraft(snapshot);
   };
 
-  const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode, resumed?: NonNullable<typeof pendingSend>) => {
-    if (!canSubmit || submittingRef.current) return;
+  const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode, automatic = false, resumed?: NonNullable<typeof pendingSend>) => {
+    if (!canSubmit || submittingRef.current || (automatic && !resumed && pendingSend)) return;
+    const submission: LoginSubmission | undefined = resumed ? { binding: { owner: resumed.owner }, resumed: true } : undefined;
     sendVersion.current++;
     if (!resumed) setPendingSend(null);
     submittingRef.current = true;
@@ -2882,7 +2901,7 @@ export function ConversationStream({
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
         const ok = await onSend(outgoingBody, {
-          ...(resumed ? { guestOwner: resumed.owner } : {}),
+          ...(submission ? { submission } : {}),
           ...(bodySegments ? { segments: bodySegments } : {}),
           overrideAttachments: outgoingAttachments,
           ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
@@ -2900,7 +2919,7 @@ export function ConversationStream({
         });
         if (ok) retireAgentBackup(snapText);
         if (!ok) {
-          if (resumed && !ownsSend(resumed.owner)) return;
+          if (submission?.conflict || (resumed && !ownsSend(resumed.owner))) return;
           if (canMergeChoiceCardDraft && activeCardDraft) {
             activeChoiceCardDraftRef.current = activeCardDraft;
           }
@@ -2944,7 +2963,7 @@ export function ConversationStream({
     }
     if (!canSubmit || cloudGuest) return;
     setPendingSend(null);
-    void handleSubmit(undefined, pendingSend);
+    void handleSubmit(undefined, true, pendingSend);
   }, [pendingSend, active, chat, guestDraftIdentity, resourceIdentity, canSubmit, cloudGuest, uploadBatchItems]);
 
   useComposerHandoff(handoff, {
@@ -2957,10 +2976,10 @@ export function ConversationStream({
       setMentionMenuOpen(true);
     },
     upload: files => runUploads({ files }, 'handoff'),
-    submit: () => signInToSend ? startSignInToSend() : handleSubmit(),
+    submit: () => signInToSend ? startSignInToSend() : handleSubmit(undefined, true),
   });
   const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
-  handleSubmitRef.current = () => handleSubmit();
+  handleSubmitRef.current = () => handleSubmit(undefined, true);
   useEffect(() => {
     if (!active || chat) pendingGameBrief.current = null;
     const brief = pendingGameBrief.current;
