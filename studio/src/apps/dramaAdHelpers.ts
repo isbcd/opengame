@@ -111,22 +111,14 @@ export function clipSummary(clips: readonly TimedClip[], t: Translate): string {
 }
 
 export function analyzeDraft(draft: DraftScriptItem, maxShots?: number) {
-  const smart = planDramaScript(draft.script, maxShots);
-  let original: typeof smart | undefined;
-  if (smart.requestedSections?.length && smart.shots.length) {
-    try {
-      original = planDramaScript(draft.script, maxShots, 'original');
-    } catch {
-      // fail-open: incomplete or unsupported timing marks still allow smart planning.
-    }
-  }
-  const plan = draft.timingMode === 'original' && original ? original : smart;
-  const timingMode: WorkflowAppRunInput['timingMode'] = plan === original ? 'original' : 'smart';
+  // Keep an explicit opt-out. Otherwise revalidate the script's timing after every edit.
+  const plan = planDramaScript(draft.script, maxShots, draft.timingMode === 'smart' ? 'smart' : undefined);
+  const { timingMode, canUseOriginal } = plan;
   const sections = new Map<number, number>();
   for (const { sectionIndex, durationSec } of plan.shots) {
     if (sectionIndex !== undefined) sections.set(sectionIndex, (sections.get(sectionIndex) ?? 0) + durationSec);
   }
-  return { ...draft, timingMode, canUseOriginal: Boolean(original), plan, sec: totalSeconds(plan.shots), sections: [...sections.values()] };
+  return { ...draft, timingMode, canUseOriginal, plan, sec: totalSeconds(plan.shots), sections: [...sections.values()] };
 }
 
 export type PlannedDraft = ReturnType<typeof analyzeDraft>;

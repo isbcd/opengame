@@ -235,7 +235,7 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(requests).toHaveBeenCalledWith(confirmPath, expect.objectContaining({ method: 'POST' }));
   });
 
-  it('suggests more time for dense sections, keeps their boundaries and sends the untouched draft', async () => {
+  it('defaults to valid script timing even with dense dialogue and sends an explicit opt-out', async () => {
     const { requests } = await renderWorkbench();
     const intake = container.querySelector('section[aria-label="Script Intake"]')!;
     const editor = intake.querySelector('textarea')!;
@@ -247,23 +247,22 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     await enterDialogue(editor, script);
     const summary = intake.querySelector('.od-wa-editor-foot')!;
     expect(editor.getAttribute('aria-describedby')).toBe(summary.id);
-    expect(summary.textContent).toContain('Original 33s → recommended 45s · Clips 5');
-    expect(summary.textContent).toContain('Script timing: 12s + 15s + 6s → 16s + 19s + 10s');
-    expect(summary.querySelector('.od-wa-script-warning')).toBeNull();
     const timing = summary.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    expect(timing.checked).toBe(false);
-    await act(async () => timing.click());
+    expect(timing.checked).toBe(true);
     expect(summary.textContent).toContain('Clips: 5 · 33s');
     expect(summary.textContent).toContain('Script timing: 12s + 15s + 6s');
     expect(summary.textContent).not.toContain('recommended');
-    expect(summary.textContent).toContain('Dialogue may sound rushed.');
+    expect(summary.textContent).toContain('Dialogue may sound rushed. Uncheck “Use original timing” to adjust timing automatically.');
     expect(button('Generate turnarounds & queue', intake).disabled).toBe(false);
     await act(async () => timing.click());
-    expect(summary.textContent).toContain('recommended 45s');
+    expect(timing.checked).toBe(false);
+    expect(summary.textContent).toContain('≈ Clips: 5 · 33s');
+    expect(summary.textContent).toContain('Script timing: 12s + 15s + 6s → 12s + 14s + 7s');
+    expect(summary.querySelector('.od-wa-script-warning')).toBeNull();
     expect(intake.textContent).toContain('Est. video: $0.35 · Total: $0.39');
     await act(async () => button('Generate turnarounds & queue', intake).click());
     const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
-    expect(JSON.parse(String(request?.[1]?.body)).items).toMatchObject([{ script }]);
+    expect(JSON.parse(String(request?.[1]?.body)).items).toMatchObject([{ script, timingMode: 'smart' }]);
   });
 
   it('keeps original timing per script and rechecks model compatibility when it changes', async () => {
@@ -276,10 +275,15 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(timing()).toBeNull();
     const script = '（1）8秒\n售票员：你好。';
     await enterDialogue(editor, script);
-    await act(async () => timing()!.click());
+    expect(timing()!.checked).toBe(true);
     expect(intake.textContent).toContain('Seedance 2.6');
     await selectVideo('Magi 2');
     expect(intake.textContent).toContain('Magi 2 cannot render 8s clips.');
+    expect(submit.disabled).toBe(true);
+    await act(async () => timing()!.click());
+    expect(intake.textContent).toContain('Original 8s → recommended 4s');
+    expect(submit.disabled).toBe(false);
+    await act(async () => timing()!.click());
     expect(submit.disabled).toBe(true);
     await selectVideo('Seedance 2.6');
     expect(submit.disabled).toBe(false);
@@ -290,7 +294,19 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
     const { items } = JSON.parse(String(request?.[1]?.body));
     expect(items[0]).toMatchObject({ script, timingMode: 'original' });
-    expect(items[1].timingMode).toBeUndefined();
+    expect(items[1]).toMatchObject({ script: '旅客：再见。', timingMode: 'smart' });
+  });
+
+  it('estimates untimed Chinese dialogue at ad pace with room for speaker changes and pauses', async () => {
+    await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const dialogue = [31, 31, 38, 37, 18, 17].map((length, i) =>
+      (i % 2 ? '店主：' : '旅客：') + '甲'.repeat(length) + '。',
+    );
+    await enterDialogue(intake.querySelector('textarea')!, dialogue.join('\n'));
+    const summary = intake.querySelector('.od-wa-editor-foot')!;
+    expect(summary.textContent).toContain('≈ Clips: 4 · 33s');
+    expect(summary.textContent).not.toContain('Use original timing');
   });
 
   it('previews script sections, speaker turns and timed clips, and reprices selected scripts on edit', async () => {
@@ -304,8 +320,11 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(summary()).not.toContain('旁白');
     expect(summary()).not.toContain('画面');
     expect(summary()).toContain('Dialogue turns: 3');
-    expect(summary()).toContain('Script timing: 12s + 15s + 6s → 4s + 4s + 6s');
-    expect(summary()).toContain('Original 33s → recommended 14s · Clips 3');
+    expect(summary()).toContain('Clips: 5 · 33s');
+    expect(estimate()).toContain('Est. video: $0.35 · Total: $0.39');
+    await act(async () => intake.querySelector<HTMLInputElement>('.od-wa-editor-foot input[type="checkbox"]')!.click());
+    expect(summary()).toContain('Script timing: 12s + 15s + 6s → 4s + 4s + 4s');
+    expect(summary()).toContain('Original 33s → recommended 12s · Clips 3');
     expect(estimate()).toContain('Est. per clip: $0.07');
     expect(estimate()).toContain('Est. video: $0.21 · Total: $0.25');
 
@@ -316,13 +335,16 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(estimate()).toContain('Est. video: $0.59 · Total: $0.67');
 
     await enterDialogue(editor, '（1）4秒\n售票员：这段台词在指定的时间以内很难以自然语速完整地读完。');
-    expect(summary()).toContain('Original 4s → recommended 7s · Clips 1');
-    expect(summary()).not.toContain('Dialogue may sound rushed.');
+    expect(summary()).toContain('Clips: 1 · 4s');
+    expect(summary()).toContain('Dialogue may sound rushed.');
     expect(estimate()).toContain('Est. video: $0.28 · Total: $0.36');
     await enterDialogue(editor, '（1）2秒\n售票员：下一站。');
-    expect(summary()).toContain('Original 2s → recommended 4s · Clips 1');
+    expect(summary()).toContain('≈ Clips: 1 · 4s');
+    expect(summary()).toContain('Some timing marks could not be used.');
+    expect(summary()).not.toContain('Use original timing');
     await enterDialogue(editor, '（1）90秒\n售票员：下一站。');
-    expect(summary()).toContain('Original 90s → recommended 4s · Clips 1');
+    expect(summary()).toContain('≈ Clips: 1 · 4s');
+    expect(summary()).toContain('Some timing marks could not be used.');
     expect(summary()).not.toContain('Too many clips.');
     await enterDialogue(editor, '（1）6秒\n售票员：下一站。');
     expect(summary()).toContain('Clips: 1 · 6s');
@@ -343,8 +365,11 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(summary()).toContain('The director will plan the clips and timing.');
     expect(summary()).not.toContain('recommended');
     await enterDialogue(editor, '（1）15秒\n售票员：' + '下一站。'.repeat(100));
-    expect(summary()).toContain('Too many clips.');
+    expect(summary()).toContain('Clips: 2 · 15s');
     expect(summary()).toContain('Dialogue may sound rushed.');
+    await act(async () => intake.querySelector<HTMLInputElement>('.od-wa-editor-foot input[type="checkbox"]')!.click());
+    expect(summary()).toContain('Too many clips.');
+    expect(summary()).toContain('Dialogue may sound rushed. Split the script or shorten the lines.');
     expect(summary()).toContain('Clips: 6 · 60s');
     expect(summary()).not.toContain('recommended');
   });

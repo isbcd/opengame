@@ -21,6 +21,8 @@ import {
 import {
   DEFAULT_DRAMA_AD_CONFIG,
   buildSrtFromBeats,
+  dramaPlanTiming,
+  dramaPlannerTimingDirection,
   type WorkflowAppLlmPlanInput,
   type WorkflowAppLlmPort,
 } from './workflow-app-runner-helpers.ts';
@@ -247,22 +249,28 @@ export function normalizeParsedDramaPlan(
     ...(turnaroundPrompt ? { turnaroundPrompt } : {}),
     ...(lockedKeywords.length > 0 ? { lockedKeywords } : {}),
     ...(modelUsed ? { modelUsed } : {}),
-    ...(locked ? { sourceTimeline: true, timingMode: input.timingMode ?? 'smart' } : {}),
+    ...dramaPlanTiming(timeline),
     characters,
     beats,
     srt: rawSrt || buildSrtFromBeats(beats, lockedKeywords),
   };
 }
 
-function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
+function buildDramaPlannerPrompts(input: WorkflowAppLlmPlanInput) {
   const maxShots = Math.max(1, Math.min(12, input.config.shotCount || 6));
+  const skill = loadDramaAdDirectorSkill();
+  const customPrompt = input.config.systemPrompt.trim();
   const scriptLang = detectDramaScriptLanguage(input.script || input.title);
   const candidateRoster = extractSoftRoleRoster(input.script);
   const timeline = planDramaScript(input.script, maxShots, input.timingMode);
   const locked = timeline.shots.length > 0;
-  const timingDirection = input.timingMode === 'original'
-    ? `The section durations are fixed. ${loadDramaAdDirectorSkill().meta.en.originalTiming} Use the supplied speaker changes.`
-    : 'The original script timestamps are estimates. Use the adjusted clip durations and speaker changes in lockedTimeline.';
+  const timingDirection = dramaPlannerTimingDirection(timeline);
+  const instructions = [
+    skill.directorSkill,
+    ...(customPrompt && customPrompt !== DEFAULT_DRAMA_AD_CONFIG.systemPrompt.trim()
+      ? [`Additional app instructions:\n${customPrompt}`] : []),
+    timingDirection,
+  ].join('\n\n');
   const langDirective =
     scriptLang === 'zh'
       ? 'Script language is Chinese. Write ALL JSON text fields (title, visualStyle, continuityNote, turnaroundPrompt, characters, beats[].camera, beats[].action and beats[].visualPrompt) in natural cinematic Chinese, keeping every spoken line verbatim.'
@@ -270,9 +278,10 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
         ? 'Script language is English. Write ALL JSON text fields in natural cinematic English, keeping every spoken line verbatim.'
         : 'Write ALL JSON text fields in the exact same language as the original script, keeping every spoken line verbatim.';
 
-  return [
+  const text = [
     'Analyze the following script and return ONLY one valid JSON object matching the schema below (no markdown fences, no extra prose).',
     langDirective,
+    timingDirection,
     '',
     'Input metadata JSON:',
     JSON.stringify(
@@ -280,8 +289,8 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
         title: input.title,
         aspectRatio: input.config.aspectRatio,
         maxShots,
+        timingMode: timeline.timingMode,
         ...(locked ? {
-          ...(input.timingMode === 'original' ? { timingMode: 'original' } : {}),
           requiredOnScreenSpeakers: timeline.roles,
           lockedTimeline: timeline.shots.map((shot, i) => ({ index: i + 1, ...shot })),
           requiredBeatCount: timeline.shots.length,
@@ -298,7 +307,7 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
     input.script,
     '',
     ...(locked ? [
-      `Return exactly one visual beat per lockedTimeline index in order. ${timingDirection} Local timestamps start again at 0 in each beat. Do not return dialogue, lines, subtitles or duration. Use every requiredOnScreenSpeakers name exactly in characters.`,
+      'Return exactly one visual beat per lockedTimeline index in order. Use the scheduled durations and speaker changes. Local timestamps start again at 0 in each beat. Do not return dialogue, lines, subtitles or duration. Use every requiredOnScreenSpeakers name exactly in characters.',
     ] : []),
     'Required JSON schema:',
     JSON.stringify(
@@ -344,6 +353,7 @@ function buildDramaPlannerUserPrompt(input: WorkflowAppLlmPlanInput): string {
       2,
     ),
   ].join('\n');
+  return { instructions, text };
 }
 
 function formatPilotFailureMessage(code: string | undefined, fallback: string): string {
@@ -452,6 +462,7 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
 
   return {
     async planDramaAd(input) {
+      const { instructions, text } = buildDramaPlannerPrompts(input);
       const identity = await resolveAmrIdentityForActor(amrPilotAuth, input.actor);
       let grant: AmrPilotGrant | null = null;
       try {
@@ -481,21 +492,12 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
 
         const sessionReqId = `${input.requestId}_s`.slice(0, 120);
         const turnReqId = `${input.requestId}_t`.slice(0, 120);
-        const baseDirectorSkill = loadDramaAdDirectorSkill().directorSkill;
-        const timingOverride = input.timingMode === 'original'
-          ? '\n\nFor this original-timing run, the supplied lockedTimeline preserves exact section lengths. These durations are mandatory. Fit actions and reactions into the scheduled clips.'
-          : '';
-        const customPrompt =
-          input.config.systemPrompt.trim() &&
-          input.config.systemPrompt.trim() !== DEFAULT_DRAMA_AD_CONFIG.systemPrompt.trim()
-            ? `\n\nAdditional app instructions:\n${input.config.systemPrompt.trim()}`
-            : '';
         const created = await pilotJson<{ sessionId?: string }>(activeBaseUrl, '/v1/sessions', token, {
           method: 'POST',
           body: {
             modelProvider: selectedModel.provider,
             modelId: selectedModel.id,
-            instructions: `${baseDirectorSkill}${customPrompt}${timingOverride}`,
+            instructions,
             requestId: sessionReqId,
           },
         });
@@ -511,7 +513,7 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
           {
             method: 'POST',
             body: {
-              text: buildDramaPlannerUserPrompt(input),
+              text,
               requestId: turnReqId,
               mediaPolicy: { version: 1, mode: 'forbid' },
             },

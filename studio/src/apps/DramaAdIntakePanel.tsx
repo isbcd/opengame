@@ -277,7 +277,9 @@ export function DramaAdIntakePanel({
                   <span key={warning} className="od-wa-script-warning">
                     <RemixIcon name="error-warning-line" size={13} />
                     {warning === 'dense'
-                      ? t('Dialogue may sound rushed. Split the script or shorten the lines.')
+                      ? activeDraft.timingMode === 'original'
+                        ? t('Dialogue may sound rushed. Uncheck “{option}” to adjust timing automatically.', { option: t('Use original timing') })
+                        : t('Dialogue may sound rushed. Split the script or shorten the lines.')
                       : warning === 'timing'
                         ? t('Some timing marks could not be used. Check the section breaks.')
                         : t('Too many clips. Timing was adjusted to fit the clip limit.')}

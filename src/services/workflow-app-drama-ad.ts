@@ -6,6 +6,7 @@ import {
   type WorkflowAppArtifactRecord,
   type WorkflowAppDefinition,
   type WorkflowAppDramaAdConfig,
+  type WorkflowAppDramaPlan,
   type WorkflowAppRunRecord,
   type WorkflowAppRunState,
   type WorkflowAppShotState,
@@ -54,6 +55,12 @@ export interface DramaAdRunnerContext {
   readonly logger?: Logger;
   readonly workerId: string;
   readonly leaseMs: number;
+}
+
+// Resuming or rerolling must reproduce the timing used for the paid storyboard.
+function savedTimelineMode(plan: WorkflowAppDramaPlan) {
+  if (plan.timingMode === 'smart' && !plan.timingVersion) return 'smart-v1';
+  return plan.timingMode ?? 'legacy';
 }
 
 function stripProviderPrefix(raw?: string): string | undefined {
@@ -136,7 +143,7 @@ export async function advanceDramaAdRun(
       throw new Error('The storyboard did not preserve the requested original timing.');
     }
     if (plan.sourceTimeline) {
-      verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, plan.beats, plan.timingMode ?? 'legacy');
+      verifyDramaSourceTimeline(run.input.script || run.title, cfg.shotCount, plan.beats, savedTimelineMode(plan));
     }
     const finishedIso = new Date().toISOString();
     const outputs: Record<string, WorkflowAppArtifactRecord> = {
@@ -217,7 +224,7 @@ export async function advanceDramaAdRun(
   }
   if (state.plan.sourceTimeline && (needsImage || needsVideo)) {
     verifyDramaSourceTimeline(
-      run.input.script || run.title, cfg.shotCount, state.shots ?? [], state.plan.timingMode ?? 'legacy',
+      run.input.script || run.title, cfg.shotCount, state.shots ?? [], savedTimelineMode(state.plan),
     );
   }
 
@@ -496,6 +503,7 @@ export async function advanceDramaAdRun(
       const targetSec = currentPlan.sourceTimeline ? shot.durationSec : estimateNaturalShotDurationSec(
         { lines: shot.lines, dialogue: shot.dialogue, requestedDurationSec: shot.durationSec },
         scriptLang,
+        currentPlan.timingVersion ?? 1,
       );
       const duration = snapVideoDurationToModel(targetSec, matchedVideoModel, turnaroundRef.length > 0);
       if (currentPlan.sourceTimeline && duration.effectiveSec !== targetSec) {

@@ -1,6 +1,6 @@
 import { supportsDramaReference } from '../../shared/drama-ad-video.ts';
 export { snapVideoDurationToModel } from '../../shared/drama-ad-video.ts';
-import { isDramaVoiceOnly, planDramaScript } from '../../shared/drama-ad-timeline.ts';
+import { estimateDramaSpeechSeconds, isDramaTimingHeader, isDramaVoiceOnly, planDramaScript, type DramaTimelineMode } from '../../shared/drama-ad-timeline.ts';
 import { readFileSync } from 'node:fs';
 import {
   extractDramaScriptSpeakers,
@@ -20,6 +20,7 @@ export interface DramaSoftRoleHint {
 }
 
 interface ZhVideoMeta {
+  readonly smartTiming: string;
   readonly originalTiming: string;
   readonly propContinuity: string;
   readonly deviceBlocking: string;
@@ -37,6 +38,7 @@ interface ZhVideoMeta {
 }
 
 interface EnVideoMeta {
+  readonly smartTiming: string;
   readonly originalTiming: string;
   readonly propContinuity: string;
   readonly deviceBlocking: string;
@@ -117,7 +119,7 @@ export function extractSoftRoleRoster(script: string): DramaSoftRoleHint[] {
   const roster = new Map<string, { voiceOnly: boolean }>();
   for (const rawLine of script.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || /^[(\uff08[].+[)\uff09\]]$/.test(line)) continue;
+    if (!line || isDramaTimingHeader(line) || /^[(\uff08[].+[)\uff09\]]$/.test(line)) continue;
     const match = /^([^:\uff1a]{1,64})[:\uff1a]\s*(.+)$/.exec(line);
     if (!match) continue;
     const rawPrefix = match[1].trim();
@@ -195,6 +197,7 @@ export function estimateNaturalShotDurationSec(
     readonly requestedDurationSec?: number;
   },
   lang: DramaScriptLanguage,
+  timingVersion: 1 | 2 = 2,
 ): number {
   const spokenText =
     input.lines && input.lines.length > 0
@@ -207,6 +210,11 @@ export function estimateNaturalShotDurationSec(
       : 5;
   if (!trimmed) {
     return Math.max(4, Math.min(10, baseRequested));
+  }
+  if (timingVersion === 2) {
+    const spoken = input.lines?.length ? input.lines.map(l => l.text) : [trimmed];
+    const estimated = Math.ceil(estimateDramaSpeechSeconds(spoken) + 0.25);
+    return Math.max(4, Math.min(10, Math.max(baseRequested, estimated)));
   }
   const cjkCount = (trimmed.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) ?? []).length;
   const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
@@ -329,6 +337,7 @@ export function compileDramaAdVideoPrompt(input: {
 
   if (hasDialogue) {
     if (input.plan.timingMode === 'original') parts.push(m.originalTiming);
+    else if (input.plan.timingVersion === 2) parts.push(m.smartTiming);
     const formattedLines = rawLines.map((line) => {
       const spoken = lang === 'zh' ? expandChineseSpokenNumbers(line.text.trim()) : line.text.trim();
       const who = line.speaker.trim();
@@ -445,7 +454,7 @@ export function verifyDramaSourceTimeline(
   script: string,
   maxShots: number,
   shots: readonly Pick<WorkflowAppShotState, 'index' | 'dialogue' | 'lines' | 'durationSec'>[],
-  mode: 'smart' | 'original' | 'legacy' = 'smart',
+  mode?: DramaTimelineMode,
 ): void {
   const expected = planDramaScript(script, maxShots, mode).shots;
   if (!expected.length || expected.length !== shots.length) {

@@ -383,11 +383,14 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     }
     assert.equal(await runner.tickOnce(), false);
     assert.equal(media.submittedRequestIds.length, 0);
-    const response = await create([fixed, { title: 'Smart', script, timingMode: 'smart' }]);
+    const response = await create([
+      { title: 'Timed', script }, { title: 'Smart', script, timingMode: 'smart' },
+      { title: 'Untimed', script: '店主：' + '甲'.repeat(50) },
+    ]);
     assert.equal(response.status, 201);
     const { runs } = await response.json() as { runs: { runId: string }[] };
-    for (let n = 0; n < 8; n++) await runner.tickOnce();
-    const [original, smart] = await Promise.all(runs.map(run => store.getRun(auth, 'drama-ad', run.runId)));
+    for (let n = 0; n < 12; n++) await runner.tickOnce();
+    const [original, smart, untimed] = await Promise.all(runs.map(run => store.getRun(auth, 'drama-ad', run.runId)));
     assert.equal(original?.input.timingMode, 'original');
     assert.equal(original?.state.plan?.timingMode, 'original');
     assert.equal(original?.state.shots?.[0].durationSec, 4);
@@ -395,6 +398,11 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     assert.equal(smart?.state.plan?.timingMode, 'smart');
     assert.ok((smart?.state.shots?.[0].durationSec ?? 0) > 4);
     assert.equal(smart?.status, 'succeeded');
+    assert.equal(untimed?.input.timingMode, 'smart');
+    assert.equal(untimed?.state.plan?.timingVersion, 2);
+    assert.equal(untimed?.state.shots?.[0].durationSec, 10);
+    assert.equal(untimed?.state.shots?.length, 1);
+    assert.equal(untimed?.status, 'succeeded');
   });
 
   for (const submitted of [0, 1]) {

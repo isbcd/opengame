@@ -162,20 +162,24 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
     const found = await deps.store.getApp(slug, auth.workspaceId);
     if (!found) throw new CloudError('NOT_FOUND', `Workflow app "${slug}" not found`, { status: 404 });
 
-    const { mode, items } = parseCreateBatchInput(await readJsonBody(c));
-    // Reject the entire batch before creating any billable work if an exact schedule is impossible.
-    for (const [i, item] of items.entries()) {
-      if (item.timingMode !== 'original') continue;
+    const { mode, items: requestedItems } = parseCreateBatchInput(await readJsonBody(c));
+    // Resolve the default per script for non-Studio clients too. Reject an impossible
+    // explicit lock before creating any billable work in the batch.
+    const items = requestedItems.map((item, i) => {
       if (found.orchestratorKind !== 'drama_ad' || !item.script) {
-        throw new CloudError('INVALID_ARGUMENT', `items[${i}] requires a timed drama script`, { status: 400 });
+        if (item.timingMode === 'original') {
+          throw new CloudError('INVALID_ARGUMENT', `items[${i}] requires a timed drama script`, { status: 400 });
+        }
+        return item;
       }
       try {
-        planDramaScript(item.script, found.config.dramaAd?.shotCount, 'original');
+        const { timingMode } = planDramaScript(item.script, found.config.dramaAd?.shotCount, item.timingMode);
+        return { ...item, timingMode };
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'Invalid section durations';
         throw new CloudError('INVALID_ARGUMENT', `items[${i}].timingMode: ${reason}`, { status: 400 });
       }
-    }
+    });
     const batchId = `batch_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const actorSnapshot = buildActorSnapshotFromAuth(auth);
 

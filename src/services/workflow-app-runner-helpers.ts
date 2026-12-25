@@ -1,4 +1,4 @@
-import { planDramaScript } from '../../shared/drama-ad-timeline.ts';
+import { planDramaScript, type DramaScriptPlan } from '../../shared/drama-ad-timeline.ts';
 import { timedCaptionCues } from './workflow-app-captions.ts';
 import { dialogueFromBeatLines, extractSoftRoleRoster, loadDramaAdDirectorSkill } from './workflow-app-drama-director.ts';
 import {
@@ -191,6 +191,22 @@ export function buildSrtFromBeats(beats: readonly WorkflowAppPlanBeat[], lockedK
   return `${blocks.join('\n\n')}\n`;
 }
 
+export function dramaPlanTiming(timeline: DramaScriptPlan) {
+  return {
+    timingVersion: 2 as const,
+    timingMode: timeline.timingMode,
+    ...(timeline.shots.length ? { sourceTimeline: true as const } : {}),
+  };
+}
+
+export function dramaPlannerTimingDirection(timeline: DramaScriptPlan): string {
+  const { originalTiming, smartTiming } = loadDramaAdDirectorSkill().meta.en;
+  const direction = timeline.timingMode === 'original'
+    ? `The section durations are fixed. ${originalTiming}`
+    : smartTiming;
+  return `${direction} Apply speech cues only to existing dialogue. Keep silent shots silent. Never invent dialogue or narration.`;
+}
+
 /**
  * Deterministic structured script-to-storyboard planner used ONLY as an offline fallback in
  * unit tests / local mock mode when no real LLM endpoint or AMR Pilot is configured.
@@ -254,7 +270,7 @@ export function compileDramaAdPlanFallback(input: {
       : 'Story-faithful vertical short drama (9:16)',
     continuityNote: `Cast: ${castSummary}. Original dialogue & promo terms strictly locked.`,
     lockedKeywords,
-    ...(timeline.shots.length ? { sourceTimeline: true, timingMode: input.timingMode ?? 'smart' } : {}),
+    ...dramaPlanTiming(timeline),
     characters,
     beats,
     srt: buildSrtFromBeats(beats, lockedKeywords),
@@ -303,11 +319,9 @@ export function createDefaultWorkflowAppLlmPort(
                   adaptationNote: input.adaptationNote ?? '',
                   shotCount: timeline.shots.length || input.config.shotCount,
                   lockedTimeline: timeline.shots.length ? timeline.shots : undefined,
-                  ...(input.timingMode === 'original' ? {
-                    timingMode: 'original',
-                    performanceDirection: loadDramaAdDirectorSkill().meta.en.originalTiming,
-                  } : {}),
-                  shotDurationSec: input.config.shotDurationSec,
+                  timingMode: timeline.timingMode,
+                  performanceDirection: dramaPlannerTimingDirection(timeline),
+                  shotDurationSec: timeline.shots.length ? undefined : input.config.shotDurationSec,
                   aspectRatio: input.config.aspectRatio,
                 }),
               },
@@ -360,7 +374,7 @@ export function createDefaultWorkflowAppLlmPort(
           visualStyle: String(parsed.visualStyle || '9:16 vertical short drama'),
           characters,
           beats,
-          ...(timeline.shots.length ? { sourceTimeline: true, timingMode: input.timingMode ?? 'smart' } : {}),
+          ...dramaPlanTiming(timeline),
           srt: !timeline.shots.length && typeof parsed.srt === 'string' && parsed.srt.trim() ? parsed.srt : buildSrtFromBeats(beats),
         };
       } catch (error) {

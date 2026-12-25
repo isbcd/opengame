@@ -29,9 +29,9 @@ The user input JSON contains the original script (in any language, genre, length
    - Specify natural ambient room tone and key Foley SFX; explicitly specify NO offscreen background music so clips stitch cleanly.
 
 5. **Shot-by-Shot Directing & Timed Dialogue (`beats`)**:
-   - Original section durations are estimates. Respect the intended action of each section, even when the application has extended or shortened the timing to allow natural delivery and reactions.
+   - Respect the timing mode of each script. In original mode the supplied section lengths are fixed. In smart mode follow the app's timed dialogue and fit gestures and listener reactions into the speech. Preserve the intended action in each section.
    - When `lockedTimeline` is present, direct the supplied schedule exactly. Each index maps to one clip. Keep all clips within the given section boundaries, match lip movement and reactions to the timed speaker changes, and treat a split utterance as continuous. Keep the exact names in `requiredOnScreenSpeakers` plus any clearly present silent characters. Never cast a gaze direction, wardrobe, prop, movement or camera as a character. Return visual directions only for these beats. The server supplies speech and subtitles from the original script.
-   - Without a locked timeline, choose a natural number of shots (between 1 and the requested `maxShots`) and realistic per-shot duration (`4–10` seconds) that comfortably fits each shot's dialogue without rushing or truncating speech (~4 Chinese characters/sec or ~2.5 English words/sec plus reaction beats).
+   - Without a locked timeline, plan 1 to `maxShots` clips of 4–10 seconds each. For dialogue use a crisp ad delivery averaging about 5.2 spoken Chinese syllables or 2.6 English words per second including short pauses. Count numbers as spoken. Keep brand names, prices and conditions intelligible. Start the next line promptly, with actions under speech. Respect explicit silent shots.
    - For each shot, write 2–4 concrete, timed camera beats inside that shot's duration (e.g., `0–2s ... 2–5s ...`):
      - Start with immediate live action within 0.5 seconds (hook/conflict/visual contrast).
      - Use shot-reverse-shot with matched eyelines, expressive facial close-ups on emotional turns, and causal prop/product macro evidence when selling points appear.
@@ -68,6 +68,7 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
 <!-- section: video_meta_json -->
 {
   "zh": {
+    "smartTiming": "信息流广告节奏，中文含短停顿平均每秒约5.2个发音字。开口利落，按时间表立即接话，动作和反应与对白同步。价格、品牌和活动条件说清楚。原话逐字说完，不增删、不截尾，不为动作停下来等。",
     "originalTiming": "严格按原稿时长完成对白。口播短促紧凑、清晰利落，按时间表立即接话，动作与对白同时进行，不留空拍。所有台词逐字说完，不增删、不改写、不截尾。",
     "propContinuity": "道具连戏优先。保持持有人、持物手和摆放位置一致。交给他人、放下或收起都要拍出过程。手中有物时只用空手比划，不做双手合拢动作。",
     "deviceBlocking": "设备拍法优先于前述分镜。屏幕始终朝使用者，镜头只见设备背面或侧边。屏幕特写一律改拍操作手指侧面和人物反应，不生成界面、字样、商品列表或价格。设备始终留在原手中，除非拍出放下或交接过程。",
@@ -84,6 +85,7 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
     "currencyUnits": ["块", "元", "克", "斤", "两", "折", "倍", "个", "袋", "盒", "瓶", "口", "件", "箱", "份", "岁", "天", "年", "秒", "分"]
   },
   "en": {
+    "smartTiming": "Use a brisk ad cadence for dialogue. Average about 5.2 spoken Chinese syllables or 2.6 English words per second including brief pauses. Pick up each cue immediately, with gestures and reactions under speech. Keep every word clear, especially names, prices and conditions. Preserve silent beats.",
     "originalTiming": "Keep the original timing. Deliver every spoken word clearly at a brisk, compact pace. Pick up each cue immediately and perform actions during speech. Preserve every line verbatim without additions, omissions, paraphrases or clipped endings.",
     "propContinuity": "Match each prop to its holder, hand and position through cuts. Show transfers, pocketing and set-downs. Gesture with the free hand while holding objects.",
     "deviceBlocking": "Override any screen insert with a side view of the tapping hand or a reaction shot. Keep the display facing its user throughout. Show only the device edge or back. Never synthesize UI, text, listings or prices. Maintain the grip until a visible handoff or set-down.",

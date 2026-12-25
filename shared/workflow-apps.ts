@@ -264,6 +264,8 @@ export interface WorkflowAppDramaPlan {
   readonly productProp?: string;
   readonly turnaroundPrompt?: string;
   readonly sourceTimeline?: boolean;
+  /** Version 2 uses the brisk ad cadence. Unversioned plans retain their original timing math. */
+  readonly timingVersion?: 2;
   /** Missing on previously saved runs that need the legacy timing algorithm. */
   readonly timingMode?: 'smart' | 'original';
   readonly modelUsed?: string;

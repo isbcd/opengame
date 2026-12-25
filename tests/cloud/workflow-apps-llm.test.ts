@@ -142,7 +142,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     const pilotRequests: Array<{ url: string; method: string; auth: string | null; body: unknown }> = [];
     let pollCalls = 0;
     const directed = sampleFairyTaleLlmJson();
-    directed.beats.push({ ...directed.beats[2], index: 4, camera: 'Close-up on the reaction' });
+    const { originalTiming, smartTiming } = loadDramaAdDirectorSkill().meta.en;
 
     const llm = createPilotWorkflowAppLlmPort({
       config: {
@@ -222,9 +222,11 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
       plan.characters.map((c) => c.name),
       ['外婆', '大灰狼', '小红帽'],
     );
-    assert.equal(plan.beats.length, 4);
-    assert.equal(plan.timingMode, 'smart');
-    assert.deepEqual(plan.beats.map((beat) => beat.durationSec), [7, 6, 5, 6]);
+    assert.equal(plan.sourceTimeline, true);
+    assert.equal(plan.timingMode, 'original');
+    assert.equal(plan.timingVersion, 2);
+    assert.deepEqual(plan.beats.map((beat) => beat.durationSec), [7, 6, 10]);
+    verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, plan.beats);
     assert.match(plan.turnaroundPrompt ?? '', /Little Red Riding Hood/);
     assert.match(plan.srt, /番茄免费小说/);
 
@@ -235,57 +237,118 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     const createBody = createReq.body as Record<string, unknown>;
     assert.equal(createBody.mounts, undefined);
     assert.equal(createBody.mcp, undefined);
+    assert.ok(String(createBody.instructions).includes(originalTiming));
 
     const inputReq = pilotRequests.find((r) => r.url.endsWith('/v1/sessions/sess_drama_1/inputs') && r.method === 'POST');
     assert.ok(inputReq);
     const prompt = String((inputReq.body as Record<string, unknown>).text);
     assert.match(prompt, /"lockedTimeline"/);
-    assert.match(prompt, /"requiredBeatCount": 4/);
-    assert.match(prompt, /"plannedTotalSec": 24/);
+    assert.match(prompt, /"timingMode": "original"/);
+    assert.match(prompt, /"requiredBeatCount": 3/);
+    assert.match(prompt, /"plannedTotalSec": 23/);
     assert.doesNotMatch(prompt.split('Required JSON schema:')[1], /"lines"|"durationSec"|"dialogue"/);
     assert.deepEqual((inputReq.body as Record<string, unknown>).mediaPolicy, { version: 1, mode: 'forbid' });
-    assert.doesNotMatch(prompt, /Pick up each cue immediately/);
+    assert.ok(prompt.includes(originalTiming));
+    assert.ok(!prompt.includes(smartTiming));
 
-    directed.beats.pop();
-    const original = await llm.planDramaAd({
-      title: 'Original timing', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG,
-      timingMode: 'original', requestId: 'run_original', actor: makeAuth(),
+    const smart = await llm.planDramaAd({
+      title: 'Smart timing', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG,
+      timingMode: 'smart', requestId: 'run_smart', actor: makeAuth(),
     });
-    const timedInput = pilotRequests.filter(r => r.url.endsWith('/inputs') && r.method === 'POST').at(-1)!;
-    const timedPrompt = String((timedInput.body as Record<string, unknown>).text);
-    assert.match(timedPrompt, /"plannedTotalSec": 23/);
-    assert.match(timedPrompt, /Pick up each cue immediately/);
-    assert.doesNotMatch(timedPrompt, /timestamps are estimates/);
-    assert.equal(original.timingMode, 'original');
-    assert.deepEqual(original.beats.map(beat => beat.durationSec), [7, 6, 10]);
-    verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, original.beats, 'original');
-    assert.throws(() => verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, original.beats), /no longer matches/);
+    const lastBody = (path: string) => pilotRequests.filter(r => r.url.endsWith(path)).at(-1)!.body as Record<string, string>;
+    const timedPrompt = lastBody('/inputs').text;
+    assert.ok(lastBody('/v1/sessions').instructions.includes(smartTiming));
+    assert.ok(timedPrompt.includes(smartTiming));
+    assert.ok(!timedPrompt.includes(originalTiming));
+    assert.match(timedPrompt, /"timingMode": "smart"/);
+    assert.match(timedPrompt, /"plannedTotalSec": 19/);
+    assert.equal(smart.timingMode, 'smart');
+    assert.equal(smart.timingVersion, 2);
+    assert.deepEqual(smart.beats.map(beat => beat.durationSec), [5, 5, 9]);
+    verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, smart.beats, 'smart');
+    assert.throws(() => verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, smart.beats), /mismatch|no longer matches/);
+
+    directed.beats = [{ ...directed.beats[0], dialogue: '', action: '森林清晨薄雾' }];
+    const untimedScript = '外婆：你好，小红帽。\n小红帽：外婆你好！';
+    const untimed = await llm.planDramaAd({
+      title: 'Greeting', script: untimedScript, config: DRAMA_AD_CONFIG,
+      requestId: 'run_untimed', actor: makeAuth(),
+    });
+    assert.ok(lastBody('/inputs').text.includes(smartTiming));
+    assert.match(lastBody('/inputs').text, /"lockedTimeline"/);
+    assert.equal(untimed.timingMode, 'smart');
+    assert.equal(untimed.timingVersion, 2);
+    assert.equal(untimed.sourceTimeline, true);
+    assert.equal(untimed.beats[0].dialogue, '外婆: 你好，小红帽。\n小红帽: 外婆你好！');
+    verifyDramaSourceTimeline(untimedScript, 6, untimed.beats);
+
+    const freeform = await llm.planDramaAd({
+      title: 'Forest', script: '森林清晨薄雾，镜头掠过树梢。', config: DRAMA_AD_CONFIG,
+      requestId: 'run_silent', actor: makeAuth(),
+    });
+    assert.ok(lastBody('/v1/sessions').instructions.includes(smartTiming));
+    const silentPrompt = lastBody('/inputs').text;
+    assert.ok(silentPrompt.includes(smartTiming));
+    assert.match(silentPrompt, /Keep silent shots silent/);
+    assert.doesNotMatch(silentPrompt, /"lockedTimeline"/);
+    assert.equal(freeform.timingMode, 'smart');
+    assert.equal(freeform.timingVersion, 2);
+    assert.equal(freeform.sourceTimeline, undefined);
+    assert.equal(freeform.beats[0].dialogue, '');
+    assert.equal(freeform.srt.trim(), '');
   });
 
-  it('keeps exact dialogue, timing and captions in the fixture and fallback planners only when requested', async () => {
+  it('uses the same effective timing and exact captions in the fixture and fallback planners', async () => {
     const input = {
       title: 'Fixed', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG,
-      timingMode: 'original' as const, requestId: 'fixture_original',
+      requestId: 'fixture_original',
     };
     const fallback = compileDramaAdPlanFallback(input);
+    const requests: Array<{ timingMode: string; performanceDirection: string }> = [];
     const llm = createDefaultWorkflowAppLlmPort({
       apiUrl: 'https://fixture.example.test', apiKey: 'fixture',
-      fetchImpl: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
-        ...sampleFairyTaleLlmJson(), title: 'Fixture', srt: 'Ignore this',
-      }) } }] }),
+      fetchImpl: async (_url, init) => {
+        requests.push(JSON.parse(JSON.parse(String(init?.body)).messages[1].content));
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          ...sampleFairyTaleLlmJson(), title: 'Fixture', srt: 'Ignore this',
+        }) } }] });
+      },
     });
     const fixture = await llm.planDramaAd(input);
     assert.equal(fixture.title, 'Fixture');
+    const { en, zh } = loadDramaAdDirectorSkill().meta;
+    assert.equal(requests[0].timingMode, 'original');
+    assert.ok(requests[0].performanceDirection.includes(en.originalTiming));
     for (const plan of [fixture, fallback]) {
       assert.equal(plan.timingMode, 'original');
+      assert.equal(plan.timingVersion, 2);
+      assert.equal(plan.sourceTimeline, true);
       verifyDramaSourceTimeline(input.script, 6, plan.beats, 'original');
       assert.match(plan.srt, / --> 00:00:23,000/);
       const prompt = compileDramaAdVideoPrompt({ plan, shot: plan.beats[2], script: input.script });
       assert.match(prompt, /立即接话/);
       assert.ok(prompt.includes(plan.beats[2].lines![0].text));
     }
-    const smart = compileDramaAdPlanFallback({ ...input, timingMode: 'smart' });
-    assert.doesNotMatch(compileDramaAdVideoPrompt({ plan: smart, shot: smart.beats[0], script: input.script }), /立即接话/);
+    const smartInput = { ...input, timingMode: 'smart' as const, requestId: 'fixture_smart' };
+    const smartFixture = await llm.planDramaAd(smartInput);
+    assert.equal(smartFixture.title, 'Fixture');
+    assert.equal(requests[1].timingMode, 'smart');
+    assert.ok(requests[1].performanceDirection.includes(en.smartTiming));
+    for (const plan of [smartFixture, compileDramaAdPlanFallback(smartInput)]) {
+      assert.equal(plan.timingMode, 'smart');
+      assert.equal(plan.timingVersion, 2);
+      verifyDramaSourceTimeline(input.script, 6, plan.beats, 'smart');
+      assert.match(plan.srt, / --> 00:00:19,000/);
+      const prompt = compileDramaAdVideoPrompt({ plan, shot: plan.beats[0], script: input.script });
+      assert.ok(prompt.includes(zh.smartTiming));
+      assert.ok(!prompt.includes(zh.originalTiming));
+    }
+    const silent = compileDramaAdPlanFallback({ ...input, script: '手冲咖啡慢动作空镜' });
+    assert.equal(silent.sourceTimeline, undefined);
+    assert.equal(silent.timingMode, 'smart');
+    assert.equal(silent.timingVersion, 2);
+    assert.equal(silent.beats[0].dialogue, '');
+    assert.equal(silent.srt.trim(), '');
   });
 
   it('resolves AMR identity when appUserId is absent, fails loudly on 402/error without template fallback, and always revokes grant', async () => {
@@ -733,6 +796,14 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     ]);
     assert.deepEqual(extractSoftRoleRoster('一段没有任何冒号的纯画面意境描写，也不应报错。'), []);
 
+    assert.deepEqual(extractSoftRoleRoster('总时长：18秒\n第1段：10秒\n记者：十秒就够了？\n第2段：8秒\n旁白：够！'), [
+      { name: '记者', voiceOnly: false },
+      { name: '旁白', voiceOnly: true },
+    ]);
+    assert.deepEqual(extractSoftRoleRoster('Duration: 18 seconds\nAlex: Hello!'), [
+      { name: 'Alex', voiceOnly: false },
+    ]);
+
     // Chinese spoken number expansion for native-audio models
     assert.equal(expandChineseSpokenNumbers('今天39块9四袋380克，1元带回家，限时9.9元'), '今天三十九块九四袋三百八十克，一元带回家，限时九点九元');
 
@@ -1009,7 +1080,17 @@ describe('Script-owned dialogue and timing', () => {
       dialogue: shot.lines.map((line) => `${line.speaker}: ${line.text}`).join('\n'),
     }));
     verifyDramaSourceTimeline(script, 6, old, 'legacy');
-    assert.throws(() => verifyDramaSourceTimeline(script, 6, old), /mismatch|no longer matches/);
+    assert.throws(() => verifyDramaSourceTimeline(script, 6, old, 'smart'), /mismatch|no longer matches/);
+  });
+
+  it('revalidates the saved first-generation smart schedule without applying the new ad cadence', () => {
+    const old = planDramaScript(FAIRY_TALE_SCRIPT, 6, 'smart-v1').shots.map((shot, i) => ({
+      index: i + 1, durationSec: shot.durationSec, lines: shot.lines,
+      dialogue: shot.lines.map((line) => `${line.speaker}: ${line.text}`).join('\n'),
+    }));
+    assert.deepEqual(old.map(beat => beat.durationSec), [7, 6, 5, 6]);
+    verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, old, 'smart-v1');
+    assert.throws(() => verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, old, 'smart'), /mismatch|no longer matches/);
   });
 
   it('rejects missing, extra or reversed directions and missing cast before generating media', () => {

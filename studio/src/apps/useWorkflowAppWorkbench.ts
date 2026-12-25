@@ -475,7 +475,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
         items: selectedDrafts.map((d) => ({
           title: draftTitle(d),
           script: d.script,
-          ...(d.timingMode === 'original' ? { timingMode: d.timingMode } : {}),
+          timingMode: d.timingMode,
           modelPresetId: models.effectivePresetId,
           ...(imageModel ? { imageModel } : {}),
           ...(videoModel ? { videoModel } : {}),
