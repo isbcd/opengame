@@ -80,13 +80,15 @@
   isolation: isolate;
   max-width: var(--sa-composer-max-width);
   border-color: var(--od-outline-border);
-  background: var(--od-outline-border);
+  border-radius: var(--r6);
+  background: var(--od-bg);
 }
 
 .om-sa-motion-tabs + .om-sa-dock-slot .om-sa-motion-prompt {
   border-width: 1px;
 
   & > div {
+    padding: var(--motion-space-16);
     border-radius: calc(var(--r6) - 1px);
   }
 }
