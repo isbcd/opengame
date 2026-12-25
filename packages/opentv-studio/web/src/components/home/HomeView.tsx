@@ -853,6 +853,10 @@ export function HomeView() {
 
   const handleZipChange = async (file: File | undefined) => {
     if (!file || busy) return;
+    if (isCloudGuest()) {
+      requestHostAuth('/', 'studio_generate');
+      return;
+    }
     setCreating(true);
     try {
       const imported = await importProjectZip(file);

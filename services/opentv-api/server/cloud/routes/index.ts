@@ -292,9 +292,14 @@ export function cloudApp(
       return c.notFound();
     }
   });
-  app.get(cloudPrefix + '/public/features', c => c.json(cloudFeatures));
-  app.get(cloudPrefix + '/interactive/templates', c =>
-    c.json({ templates: getLocalizedInteractiveTemplates(c.req.query('locale')) }));
+  app.get(cloudPrefix + '/public/features', c => {
+    c.header('Cache-Control', 'public, max-age=60');
+    return c.json(cloudFeatures);
+  });
+  app.get(cloudPrefix + '/interactive/templates', c => {
+    c.header('Cache-Control', 'public, max-age=60');
+    return c.json({ templates: getLocalizedInteractiveTemplates(c.req.query('locale')) });
+  });
   app.route(cloudPrefix + '/public/templates', publicTemplates(db, tracedFetch));
   app.use(cloudPrefix + '/*', requireWorkspace(db, amr, resolvers));
   app.get(cloudPrefix + '/features', c => c.json(cloudFeatures));
