@@ -1,3 +1,4 @@
+import { resolveV2GameStudioArrival } from './gameStudioArrival';
 import type { CreativePage } from '../motion/exploreTracking';
 import type { SettingsSection, WorkspacePage } from '../motion/workspacePageRouting';
 import type { V2Page, V2PageScene, V2Studio, V2WorkType } from '../../../tracking/v2/enums.ts';
@@ -371,48 +372,6 @@ export interface V2RouteArrivalDescriptor {
   readonly workType: V2WorkType;
   readonly workId?: string;
   readonly templateId?: string;
-}
-
-function resolveV2GameStudioArrival(
-  page: WorkspacePage,
-  defaultArrivalKey: string,
-): V2RouteArrivalDescriptor {
-  const gameWorkId = sanitizeV2EntityId(page.gameId);
-  if (gameWorkId) {
-    return {
-      arrivalKey: `work_detail:game:${gameWorkId}`,
-      page: 'work_detail',
-      scene: 'game',
-      studio: 'game',
-      workType: 'game',
-      workId: gameWorkId,
-    };
-  }
-  if (page.gameNews) {
-    return {
-      arrivalKey: 'studio:game:community',
-      page: 'studio',
-      scene: 'community',
-      studio: 'game',
-      workType: 'game',
-    };
-  }
-  if (page.gameTemplates) {
-    return {
-      arrivalKey: 'studio:game:templates',
-      page: 'studio',
-      scene: 'templates',
-      studio: 'game',
-      workType: 'game',
-    };
-  }
-  return {
-    arrivalKey: defaultArrivalKey,
-    page: 'studio',
-    scene: 'game',
-    studio: 'game',
-    workType: 'game',
-  };
 }
 
 /**

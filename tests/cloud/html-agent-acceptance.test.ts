@@ -19,7 +19,8 @@ import { createMcpHttpRoutes, InMemoryMcpSessionStore, McpToolDispatcher } from 
 import { createCloudHtmlArtifactPublisher } from '../../src/services/html-community/cloud-publisher.ts';
 import { HtmlCommunityService } from '../../src/services/html-community/service.ts';
 import { createInMemoryHtmlCommunityStore } from './html-community-test-store.ts';
-import { makeConfig } from './mcp-pilot-turn.fixture.ts';
+import { signPilotTurnToken } from '../../src/auth/pilot-turn-token.ts';
+import { makeConfig, SECRET, seedGrant } from './mcp-pilot-turn.fixture.ts';
 
 const limit = 20 * 1024 * 1024;
 const entry = Buffer.from('<!doctype html><title>Garden</title><main>Garden</main><script src="assets/seed.js"></script>');
@@ -51,7 +52,7 @@ function payload(value: unknown) {
   return value as Record<string, unknown>;
 }
 
-async function connectLocal(t: TestContext) {
+async function connectLocal(t: TestContext, pilot = false) {
   const config = { ...makeConfig(), APP_PUBLIC_ORIGIN: 'http://127.0.0.1' };
   const store = new InMemoryAuthStore();
   const { user, workspace } = store.seedWorkspace({ displayName: 'Garden author' });
@@ -64,7 +65,9 @@ async function connectLocal(t: TestContext) {
   const dataDir = await mkdtemp(join(tmpdir(), 'garden-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const shareOrigin = 'https://share.example.test';
+  const adminToken = crypto.randomUUID();
   const htmlCommunity = new HtmlCommunityService({
+    adminToken,
     store: createInMemoryHtmlCommunityStore(),
     publisher: createCloudHtmlArtifactPublisher({ shareOrigin, trustedOrigins: [shareOrigin], dataDir }),
   });
@@ -78,16 +81,19 @@ async function connectLocal(t: TestContext) {
   config.APP_PUBLIC_ORIGIN = url.origin;
   const approvals = new PublishApprovals(new LocalPublishApprovalStore());
   const { htmlAgent } = testHtmlAgent(url.origin, store, approvals);
-  app.route('/', createHtmlAgentUploadRoutes({ ...htmlAgent, authenticate: createMcpBearerAuthMiddleware({ config, store }) }));
+  const claims = { userId: user.id, workspaceId: workspace.id, chatId: 'chat-1', turnId: 'turn-1' };
+  if (pilot) seedGrant(store, claims);
+  const auth = { config, store, isPilotTurnActive: async () => pilot };
+  app.route('/', createHtmlAgentUploadRoutes({ ...htmlAgent, authenticate: createMcpBearerAuthMiddleware(auth) }));
   app.route('/publish-approval', publishApprovalRoutes(approvals, createAuthMiddleware({ config, store }), url.origin));
   app.route('/', createMcpHttpRoutes({
     config, dispatcher: new McpToolDispatcher(config, { htmlCommunity, htmlAgent }),
-    sessionStore: new InMemoryMcpSessionStore(), auth: { config, store },
+    sessionStore: new InMemoryMcpSessionStore(), auth,
   }));
   assert.equal((await app.request(url, { method: 'POST' })).status, 401);
   const client = new Client({ name: 'local-acceptance', version: '1' });
   t.after(() => client.close());
-  const authorization = 'Bearer ' + pat.token;
+  const authorization = 'Bearer ' + (pilot ? signPilotTurnToken(claims, SECRET, { ttlSec: 3600 }) : pat.token);
   await client.connect(new StreamableHTTPClientTransport(url, {
     requestInit: { headers: { authorization } },
   }));
@@ -102,7 +108,10 @@ async function connectLocal(t: TestContext) {
         'Sec-Fetch-User': '?1', 'Sec-Fetch-Site': 'same-origin' } });
     assert.equal(confirmation.status, 200);
   };
-  return { client, name, url, authorization, approve };
+  const review = (itemId: string) => htmlCommunity.moderateSubmission({
+    itemId, actorId: 'reviewer', providedToken: adminToken, decision: 'approved',
+  });
+  return { client, name, url, authorization, approve, review };
 }
 
 test('A standard HTTP client can initialize a local cloud session', async t => {
@@ -118,9 +127,15 @@ test('A standard HTTP client can discover and list HTML publications locally', a
   assert.deepEqual(payload(result.structuredContent).publications, []);
 });
 
-for (const kind of ['single', 'directory', 'near-limit'] as const) {
+for (const kind of ['single', 'pilot', 'directory', 'near-limit'] as const) {
   test('Local HTML approval handoff for ' + kind, async t => {
-    const { client, name, url, authorization, approve } = await connectLocal(t);
+    const { client, name, url, authorization, approve, review } = await connectLocal(t, kind === 'pilot');
+    const { tools } = await client.listTools();
+    assert.ok(tools.some(entry => entry.name === name));
+    if (kind === 'pilot') assert.ok(tools.some(entry => entry.name === 'opendesign_catalog'));
+    const uri = 'opendesign://workflow/html-community/start';
+    assert.ok((await client.listResources()).resources.some(resource => resource.uri === uri));
+    assert.match(String((await client.readResource({ uri })).contents[0]?.text), /prepare_upload/);
     const call = async (action: string, params: Record<string, unknown>, approvalId?: string) => {
       const result = await client.callTool({
         name, arguments: { target: 'html_community', action, params, approvalId },
@@ -133,7 +148,7 @@ for (const kind of ['single', 'directory', 'near-limit'] as const) {
       }
       return payload(result.structuredContent);
     };
-    const single = kind === 'single';
+    const single = kind === 'single' || kind === 'pilot';
     const bytes = single ? Buffer.from('<!doctype html><title>Garden</title><main>Garden</main>')
       : await directoryZip(kind === 'near-limit' ? limit - 1 : undefined);
     const upload = await call('prepare_upload', {
@@ -171,6 +186,10 @@ for (const kind of ['single', 'directory', 'near-limit'] as const) {
     const published = payload((await call('publish', params, pending.approvalId)).submission);
     assert.equal(published.visibility, 'unlisted');
     assert.equal(payload(published.webPublish).fileCount, single ? 1 : 2);
+    const publications = (await call('list', {})).publications;
+    assert.ok(Array.isArray(publications));
+    assert.equal(payload(publications[0]).id, published.id);
+    assert.ok(typeof published.id === 'string');
     const selection = { submissionId: published.id };
     for (const action of ['submit', 'withdraw']) {
       const decision = await call(action, selection);
@@ -181,6 +200,17 @@ for (const kind of ['single', 'directory', 'near-limit'] as const) {
       const expected = action === 'submit' ? 'public' : 'unlisted';
       assert.equal(payload(result.submission).visibility, expected);
       assert.equal(payload((await call('status', selection)).submission).visibility, expected);
+      if (kind === 'pilot' && action === 'submit') {
+        await review(published.id);
+        const catalog = async (args: object) => {
+          const reply = await client.callTool({ name: 'opendesign_catalog', arguments: { kind: 'html_community', ...args } });
+          assert.ok(!reply.isError);
+          return payload(reply.structuredContent);
+        };
+        const { items } = await catalog({ action: 'search', query: 'Garden' });
+        assert.ok(Array.isArray(items) && items.some(item => item.id === published.id));
+        assert.equal(payload((await catalog({ action: 'get', id: published.slug })).item).id, published.id);
+      }
     }
     const excess = await client.callTool({ name, arguments: { target: 'html_community', action: 'prepare_upload',
       params: { kind: 'zip', filename: 'garden.zip', sizeBytes: limit + 1 } } });

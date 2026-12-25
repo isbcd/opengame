@@ -651,28 +651,30 @@ for (const action of ['create', 'deploy', 'settings', 'submit', 'daily']) {
   });
 }
 
-test('the upload endpoint accepts the full free bundle allowance and explains excess bytes', async t => {
-  const h = await createHarness();
-  t.after(h.cleanup);
-  const limit = 20 * 1024 * 1024;
-  const upload = (size: number) => {
-    const bytes = Buffer.alloc(size, 32);
-    bytes.write(VALID_HTML);
-    return h.app.request(apiUrl('html-community/upload-deploy'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-test-user': freeOwner.userId },
-      body: JSON.stringify({ files: [{ path: 'index.html', contentBase64: bytes.toString('base64') }] }),
-    });
-  };
-  const accepted = await upload(limit);
-  assert.equal(accepted.status, 201);
-  assert.equal((await accepted.json()).optimization.keptBytes, limit);
-  const excess = await upload(limit + 1);
-  assert.equal(excess.status, 413);
-  const { error } = await excess.json();
-  assert.equal(error.code, 'BUNDLE_TOO_LARGE');
-  assert.match(error.message, /20 MiB/);
-});
+for (const [viewer, mib] of [[freeOwner, 20], [owner, 50]] as const) {
+  test(`the upload endpoint accepts exactly ${mib} MiB for ${viewer.plan} and explains excess bytes`, async t => {
+    const h = await createHarness();
+    t.after(h.cleanup);
+    const limit = mib * 1024 * 1024;
+    const upload = (size: number) => {
+      const bytes = Buffer.alloc(size, 32);
+      bytes.write(VALID_HTML);
+      return h.app.request(apiUrl('html-community/upload-deploy'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-test-user': viewer.userId },
+        body: JSON.stringify({ files: [{ path: 'index.html', contentBase64: bytes.toString('base64') }] }),
+      });
+    };
+    const accepted = await upload(limit);
+    assert.equal(accepted.status, 201);
+    assert.equal((await accepted.json()).optimization.keptBytes, limit);
+    const excess = await upload(limit + 1);
+    assert.equal(excess.status, 413);
+    const { error } = await excess.json();
+    assert.equal(error.code, 'BUNDLE_TOO_LARGE');
+    assert.match(error.message, new RegExp(mib + ' MiB'));
+  });
+}
 
 test('direct detail links respect the current publication state', async t => {
   const h = await createHarness();
