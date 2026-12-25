@@ -202,9 +202,12 @@ it('renders the model picker popover with the opaque floating-surface override c
   expect(superAgentCss).toMatch(
     /:root\[data-motion-ui\]\s+\.hf-od-floating-surface\.om-sa-model-popover[\s\S]*?background:\s*var\(--motion-floating-surface\)[\s\S]*?backdrop-filter:\s*none/,
   );
+  const searchBaseBlock = superAgentCss.match(/\.om-sa-model-search\s*\{([^}]*)\}/)?.[1] ?? '';
+  expect(searchBaseBlock).not.toContain('border-bottom:');
+  expect(searchBaseBlock).toContain('border-radius: var(--motion-radius-md)');
   const searchFocusBlock = superAgentCss.match(/\.om-sa-model-search:focus-within\s*\{([^}]*)\}/)?.[1] ?? '';
-  expect(searchFocusBlock).toContain('border-bottom-color: var(--motion-border)');
   expect(searchFocusBlock).not.toContain('--motion-accent');
+  expect(searchFocusBlock).not.toContain('border-bottom-color');
 });
 
 it('shows the Year-End upgrade bar during the campaign and hides it for Ultra subscribers', async () => {

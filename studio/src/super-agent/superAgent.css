@@ -2608,15 +2608,25 @@ button.om-sa-stream-title:hover:not(:disabled) {
   gap: var(--motion-space-6);
   height: var(--motion-control);
   min-height: var(--motion-control);
+  margin: var(--motion-space-8) var(--motion-space-8) var(--motion-space-2);
   padding: 0 var(--motion-space-10);
-  border-bottom: 1px solid var(--motion-border-subtle);
+  border: 1px solid transparent;
+  border-radius: var(--motion-radius-md);
+  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
   color: var(--motion-muted);
   flex: 0 0 auto;
-  transition: border-color var(--motion-duration-fast) var(--motion-ease-out);
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-sa-model-search:hover {
+  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
 }
 
 .om-sa-model-search:focus-within {
-  border-bottom-color: var(--motion-border);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  border-color: color-mix(in srgb, var(--motion-border-strong) 45%, transparent);
 }
 
 .om-sa-model-search > svg {
