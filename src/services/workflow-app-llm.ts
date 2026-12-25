@@ -181,7 +181,7 @@ export function normalizeParsedDramaPlan(
         .map((item) => item.trim().slice(0, 60))
         .slice(0, 8)
     : [];
-  const rawSrt = typeof parsed.srt === 'string' ? parsed.srt.trim() : '';
+  const rawSrt = rawBeats.length <= maxShots && typeof parsed.srt === 'string' ? parsed.srt.trim() : '';
 
   return {
     title,
@@ -412,54 +412,64 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
         let pollMs = pollInitialMs;
         let lastHeartbeat = Date.now();
         let consecutivePollErrors = 0;
-        for (;;) {
-          if (Date.now() > deadline) {
-            await cancelPilotTurn(activeBaseUrl, sessionId, token, input.requestId);
-            throw new Error('Script analysis timed out waiting for LLM response');
-          }
-          if (input.onHeartbeat && Date.now() - lastHeartbeat >= heartbeatIntervalMs) {
-            const stillOwned = await input.onHeartbeat();
-            lastHeartbeat = Date.now();
-            if (stillOwned === false) {
-              await cancelPilotTurn(activeBaseUrl, sessionId, token, input.requestId);
-              throw new WorkflowAppLeaseLostError();
+        let turnSettled = false;
+        try {
+          for (;;) {
+            if (Date.now() > deadline) {
+              throw new Error('Script analysis timed out waiting for LLM response');
             }
-          }
-          let status: {
-            state?: string;
-            reason?: string | null;
-            error?: { code?: string; message?: string };
-          };
-          try {
-            status = await pilotJson(
-              activeBaseUrl,
-              `/v1/sessions/${encodeURIComponent(sessionId)}/inputs?${new URLSearchParams({ requestId: turnReqId })}`,
-              token,
-            );
-            consecutivePollErrors = 0;
-          } catch (error) {
-            const errStatus = (error as { status?: number })?.status;
-            const retryable = errStatus === undefined || errStatus >= 500 || errStatus === 429;
-            if (!retryable || ++consecutivePollErrors > 3) throw error;
+            if (input.onHeartbeat && Date.now() - lastHeartbeat >= heartbeatIntervalMs) {
+              const stillOwned = await input.onHeartbeat();
+              lastHeartbeat = Date.now();
+              if (stillOwned === false) {
+                throw new WorkflowAppLeaseLostError();
+              }
+            }
+            let status: {
+              state?: string;
+              reason?: string | null;
+              error?: { code?: string; message?: string };
+            };
+            try {
+              status = await pilotJson(
+                activeBaseUrl,
+                `/v1/sessions/${encodeURIComponent(sessionId)}/inputs?${new URLSearchParams({ requestId: turnReqId })}`,
+                token,
+              );
+              consecutivePollErrors = 0;
+            } catch (error) {
+              const errStatus = (error as { status?: number })?.status;
+              const retryable = errStatus === undefined || errStatus >= 500 || errStatus === 429;
+              if (!retryable || ++consecutivePollErrors > 3) throw error;
+              await delay(pollMs);
+              pollMs = Math.min(pollMaxMs, Math.round(pollMs * 1.6));
+              continue;
+            }
+            if (status.state === 'completed') {
+              turnSettled = true;
+              break;
+            }
+            if (status.state === 'failed' || status.state === 'cancelled') {
+              turnSettled = true;
+              const failureCode = status.error?.code ?? status.reason ?? undefined;
+              throw new Error(
+                formatPilotFailureMessage(
+                  failureCode,
+                  status.error?.message || status.reason || `Script analysis ${status.state}`,
+                ),
+              );
+            }
+            if (status.state !== 'queued' && status.state !== 'processing') {
+              throw new Error(`Script analysis returned unexpected state: ${String(status.state ?? 'unknown')}`);
+            }
             await delay(pollMs);
             pollMs = Math.min(pollMaxMs, Math.round(pollMs * 1.6));
-            continue;
           }
-          if (status.state === 'completed') break;
-          if (status.state === 'failed' || status.state === 'cancelled') {
-            const failureCode = status.error?.code ?? status.reason ?? undefined;
-            throw new Error(
-              formatPilotFailureMessage(
-                failureCode,
-                status.error?.message || status.reason || `Script analysis ${status.state}`,
-              ),
-            );
+        } catch (error) {
+          if (!turnSettled) {
+            await cancelPilotTurn(activeBaseUrl, sessionId, token, input.requestId);
           }
-          if (status.state !== 'queued' && status.state !== 'processing') {
-            throw new Error(`Script analysis returned unexpected state: ${String(status.state ?? 'unknown')}`);
-          }
-          await delay(pollMs);
-          pollMs = Math.min(pollMaxMs, Math.round(pollMs * 1.6));
+          throw error;
         }
 
         const history = await pilotJson<{ items?: PilotHistoryItem[] }>(
