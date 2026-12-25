@@ -25,7 +25,13 @@ const choices = [
   { id: 'gemini', label: 'Gemini CLI', agent: agent('gemini', 'Gemini CLI'), ready: true },
 ];
 
+function ControlledPicker(props: React.ComponentProps<typeof AgentModelPicker>) {
+  const [open, setOpen] = React.useState(props.open);
+  return <AgentModelPicker {...props} open={open} onOpenChange={setOpen} />;
+}
+
 async function mount(props: {
+  controlled?: boolean;
   compact?: boolean;
   studioId?: 'super_agent' | 'game' | 'motion' | 'design';
   onGuestPick?: (entryId: string) => void;
@@ -40,13 +46,14 @@ async function mount(props: {
   onChangeSelection?: (next: unknown) => void;
   models?: LocalAgent['models'];
 }, reuse = false) {
+  const Picker = props.controlled ? ControlledPicker : AgentModelPicker;
   const available = props.models ? [{ ...choices[0], agent: { ...choices[0].agent, models: props.models } }] : choices;
   const pilot = { ...available[0].agent, previewModels: Array.isArray(props.locked) ? props.locked : props.locked
     ? [{ provider: 'p', id: 'b', label: 'Beta', minPlan: props.locked }] : [] };
   if (!reuse) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
-      <AgentModelPicker
+      <Picker
         open={props.open ?? true}
         onOpenChange={() => {}}
         selection={(props.selection ?? { engine: 'pi', model: 'default', reasoning: 'default' }) as never}
@@ -393,11 +400,14 @@ it('reports one Year-End exposure and click for the actual campaign link', async
   const view = vi.spyOn(yearEnd, 'reportYearEndViewV2');
   const click = vi.spyOn(yearEnd, 'reportYearEndClickV2');
   const legacy = vi.spyOn(yearEnd, 'reportYearEndClick');
-  await mount({ locked: [] });
+  await mount({ controlled: true, locked: [], models: [{ id: 'p/a', label: 'Alpha' }] });
   const link = footer()!;
   expect(link.textContent).toContain('Year-End');
   link.addEventListener('click', event => event.preventDefault(), { once: true });
   await act(async () => link.click());
+  // Run after the click's queued entry-ID rotation, with the popover already closed.
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)); });
+  expect(document.querySelector('.om-sa-model-trigger')?.getAttribute('aria-expanded')).toBe('false');
   expect(view).toHaveBeenCalledOnce();
   expect(click).toHaveBeenCalledOnce();
   expect(legacy).toHaveBeenCalledOnce();
