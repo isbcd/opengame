@@ -171,7 +171,7 @@ export function HtmlCommunityDetailModal({
   const activeItem = item && (item.id === activeId || item.slug === activeId) ? item : poolItem;
 
   const feedNav = useHtmlFeedNavigation({
-    activeItemId: activeItem?.id ?? null,
+    activeItemId: activeId ? activeItem?.id : null,
     poolItems: effectivePool,
     fallbackRelated: relatedItems,
     onNavigate: handleNavigate,

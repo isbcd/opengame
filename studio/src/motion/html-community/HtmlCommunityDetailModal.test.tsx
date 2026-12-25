@@ -179,6 +179,46 @@ describe('HtmlCommunityDetailModal', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([true, false])('retains history across recommendations with the initial item in the feed: %s', async inFeed => {
+    const first = SAMPLE_ITEMS[0]!;
+    const pool = inFeed ? [first] : [];
+    vi.mocked(htmlCommunityClient.fetchFeed).mockResolvedValue({
+      items: pool, nextCursor: null, totalCount: pool.length, categoryCounts: { all: pool.length }, trendingTopics: [],
+    });
+    function Harness() {
+      const [activeId, setActiveId] = useState(first.slug);
+      return (
+        <I18nProvider locale="en">
+          <HtmlCommunityDetailModal
+            itemId={activeId} poolItems={pool} onSelectItem={setActiveId}
+            onClose={() => {}} onRemix={() => {}} onItemUpdated={() => {}} onSelectTopic={() => {}}
+          />
+        </I18nProvider>
+      );
+    }
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Harness />);
+    });
+    const title = () => document.querySelector('.om-html-detail-bar-title')?.textContent;
+    const move = async (action: 'previous' | 'next') => {
+      const button = document.querySelector<HTMLButtonElement>(`[data-action="${action}"] button`)!;
+      expect(button.disabled).toBe(false);
+      await act(async () => { button.click(); });
+    };
+    expect(title()).toBe(first.title);
+    await move('next');
+    const secondTitle = title();
+    expect(SAMPLE_ITEMS.slice(1).map(entry => entry.title)).toContain(secondTitle);
+    await move('previous');
+    expect(title()).toBe(first.title);
+    expect(htmlCommunityClient.fetchItem).toHaveBeenLastCalledWith(first.id);
+    await move('next');
+    expect(title()).toBe(secondTitle);
+    await move('previous');
+    expect(title()).toBe(first.title);
+  });
+
   it('supports up/down & random feed switching, Alt+Arrow shortcuts, wheel cooldown, and aside toggle', async () => {
     function Harness() {
       const [activeId, setActiveId] = useState<string | null>(SAMPLE_ITEMS[0]!.slug);
