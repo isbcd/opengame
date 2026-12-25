@@ -548,7 +548,7 @@ export function ScenarioHub({
             ? '- Fast-Start scope & budget: Generate ONE publication-ready hero visual poster (image) plus a concise headline and 3 selling-point bullets within 60–90 seconds (aim for <= 8 tool calls). Do NOT build landing pages, multi-scene videos, or ZIP bundles in this turn. Once delivered, the user can expand this hero visual into a full 6-piece kit with one click.'
             : null,
           isQuickHero && !cloudGuest && (!isPaidPlan || account?.hasBalance === false)
-            ? heroSignupGrantGuidance(account?.signupGrantUsage, hasPhoto)
+            ? heroSignupGrantGuidance(account?.signupGrantUsage, hasPhoto ? 'photo' : urlPart ? 'url' : 'brief')
             : null,
           styleRefTitle
             ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`

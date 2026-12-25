@@ -139,10 +139,16 @@ describe('ScenarioHub review regressions', () => {
   }
 
   it.each([
-    { hasPhoto: false, textOnly: false },
-    { hasPhoto: true, textOnly: false },
-    { hasPhoto: true, textOnly: true },
-  ])('matches Hero Visual starter models to photo=$hasPhoto and textOnly=$textOnly', async ({ hasPhoto, textOnly }) => {
+    { input: 'brief', offer: 'all' },
+    { input: 'photo', offer: 'all' },
+    { input: 'photo', offer: 'text-only' },
+    { input: 'url', offer: 'edit-only' },
+    { input: 'url', offer: 'text-only' },
+    { input: 'url', offer: 'all' },
+    { input: 'photo+url', offer: 'all' },
+  ])('matches Hero Visual starter models to $input with $offer', async ({ input, offer }) => {
+    const hasPhoto = input.includes('photo');
+    const hasUrl = input.includes('url');
     const chrome = makeChrome();
     hubMockState.account = {
       state: 'signed-in', userId: 'starter', plan: 'free', hasBalance: false,
@@ -155,23 +161,44 @@ describe('ScenarioHub review regressions', () => {
         ],
       },
     };
-    if (textOnly) hubMockState.account.signupGrantUsage!.models.splice(1);
+    const grant = hubMockState.account.signupGrantUsage!;
+    if (offer !== 'all') {
+      grant.models = grant.models.filter(model => model.publicModelId === offer);
+      grant.defaultImageModelId = offer;
+    }
     await renderHub(chrome);
     if (hasPhoto) {
       vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:product');
       hubMockState.uploadLibraryAsset.mockResolvedValue({ id: 'product', currentVersionId: 'v1', name: 'photo.png' });
-      const input = host.querySelector<HTMLInputElement>('input[type="file"][accept="image/*"]')!;
-      Object.defineProperty(input, 'files', { value: [new File(['photo'], 'photo.png', { type: 'image/png' })] });
-      await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
-    } else {
+      const photoInput = host.querySelector<HTMLInputElement>('input[type="file"][accept="image/*"]')!;
+      Object.defineProperty(photoInput, 'files', { value: [new File(['photo'], 'photo.png', { type: 'image/png' })] });
+      await act(async () => { photoInput.dispatchEvent(new Event('change', { bubbles: true })); });
+    }
+    if (!hasPhoto || hasUrl) {
       const brief = host.querySelector<HTMLTextAreaElement>('textarea')!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(brief, 'A product poster');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(brief, hasUrl ? 'https://shop.example/product' : 'A product poster');
       await act(async () => { brief.dispatchEvent(new Event('input', { bubbles: true })); });
     }
     await act(async () => { host.querySelector<HTMLButtonElement>('.om-sume-submit-btn')!.click(); });
     expect(chrome.openInSuperAgent).toHaveBeenCalledOnce();
     const instructions = vi.mocked(chrome.openInSuperAgent!).mock.calls[0]![0].hiddenInstructions;
-    if (textOnly) {
+    if (input === 'url') {
+      expect(instructions).toContain('Inspect https://shop.example/product');
+      expect(instructions).not.toContain('No starter credit image model supports this input');
+      if (offer === 'edit-only') {
+        expect(instructions).toContain('After importing one product photo, use it as the sole reference with: edit-only.');
+        expect(instructions).toContain('ask the user to upload a product photo');
+        expect(instructions).not.toContain('text-only');
+      } else if (offer === 'text-only') {
+        expect(instructions).toContain('Without a reference, use: text-only.');
+        expect(instructions).not.toContain('edit-only');
+      } else {
+        expect(instructions).toContain('sole reference with: edit-only, both-modes.');
+        expect(instructions).toContain('Without a reference, use: text-only, both-modes.');
+      }
+      return;
+    }
+    if (offer === 'text-only') {
       expect(instructions).toContain('No starter credit image model supports this input');
       expect(instructions).not.toContain('text-only');
       return;

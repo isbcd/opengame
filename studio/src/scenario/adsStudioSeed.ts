@@ -5,17 +5,33 @@ import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 
 const MARKETING_STUDIO_USED_PREFIX = 'om.marketingStudio.used.v2:';
 
-export function heroSignupGrantGuidance(usage: SignupGrantUsage | undefined, hasPhoto: boolean): string | null {
+export function heroSignupGrantGuidance(
+  usage: SignupGrantUsage | undefined,
+  input: 'brief' | 'photo' | 'url',
+): string | null {
   const grant = activeSignupGrant(usage);
   if (!grant) return null;
-  const models = grant.models
-    .filter(model => signupGrantSupportsImage(model, hasPhoto ? 1 : 0))
+  const modelsFor = (count: 0 | 1) => grant.models
+    .filter(model => signupGrantSupportsImage(model, count))
     .map(model => model.modelId || model.publicModelId)
-    .filter(Boolean);
-  if (!models.length) {
+    .filter(Boolean)
+    .join(', ');
+  const withPhoto = input === 'brief' ? '' : modelsFor(1);
+  const withoutPhoto = input === 'photo' ? '' : modelsFor(0);
+  if (!withPhoto && !withoutPhoto) {
     return '- No starter credit image model supports this input. Explain the limitation without invoking paid generation or dropping the product reference.';
   }
-  return `- Free starter credit image model preference: This user relies on the free signup credit. Prefer one of the signup-grant eligible image models (${models.join(', ')}) with its allowed default quality/size for the hero visual poster; do NOT invoke paid flagship image or video models unless the user upgrades.`;
+  const guidance = [
+    '- Free starter credit: Use only an eligible image model with its allowed default quality and size. Do not switch to paid generation.',
+  ];
+  if (input === 'photo') {
+    guidance.push(`Use the uploaded product photo as the sole reference with: ${withPhoto}.`);
+  } else if (withPhoto) {
+    guidance.push(`After importing one product photo, use it as the sole reference with: ${withPhoto}.`);
+    if (!withoutPhoto) guidance.push('If import fails, ask the user to upload a product photo.');
+  }
+  if (withoutPhoto) guidance.push(`Without a reference, use: ${withoutPhoto}.`);
+  return guidance.join(' ');
 }
 
 export function resolveMarketingStudioAccountKey(
