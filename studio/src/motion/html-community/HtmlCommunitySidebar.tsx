@@ -72,7 +72,7 @@ export function HtmlCommunitySidebar({
   onToggleTopic,
   onToggleFollowAuthor,
 }: HtmlCommunitySidebarProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [hotWindow, setHotWindow] = useState<'7d' | '30d'>('7d');
   const hotBoard = hotWindow === '7d' ? hotItems7d : hotItems30d;
 
@@ -134,13 +134,13 @@ export function HtmlCommunitySidebar({
                     <span className="om-html-hot-rank" data-rank={idx + 1}>{idx + 1}</span>
                     <LeaderboardRowThumb
                       id={entry.id}
-                      title={entry.title}
+                      title={entry.i18n?.[locale]?.title || entry.title}
                       category={entry.category}
                       coverUrl={entry.coverUrl}
                       sourceKind={entry.sourceKind}
                     />
                     <span className="om-html-hot-copy">
-                      <span className="om-html-hot-title">{entry.title}</span>
+                      <span className="om-html-hot-title">{entry.i18n?.[locale]?.title || entry.title}</span>
                       <span className="om-html-hot-sub">
                         <span className="om-html-cat-dot" data-category={entry.category} aria-hidden="true" />
                         <span className="truncate">{entry.authorName}</span>

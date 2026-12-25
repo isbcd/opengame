@@ -1,3 +1,4 @@
+import { localizedHtmlCommunityPath, parseLocalizedHtmlCommunityPath } from '../../../shared/localized-html-community';
 import { htmlCommunityAvailable } from '../utils/htmlCommunityAvailable';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
@@ -420,7 +421,9 @@ export function workspacePageHref(
   } else if (page.explore) {
     url.pathname = '/explore';
   } else if (page.htmlCommunity) {
-    url.pathname = page.htmlCommunityItem ? `/html-explore/${encodeURIComponent(page.htmlCommunityItem)}` : '/html-explore';
+    const locale = parseLocalizedHtmlCommunityPath(originalPathname)?.locale ?? 'en';
+    const path = localizedHtmlCommunityPath(locale, page.htmlCommunityItem);
+    url.pathname = originalPathname.startsWith('/zh/') ? path.replace(/^\/zh-CN\//, '/zh/') : path;
     if (page.htmlCommunityTopic) url.searchParams.set('topic', page.htmlCommunityTopic);
   } else if (page.profile) {
     url.pathname = page.profileTab ? `/profile/${encodeURIComponent(page.profileTab)}` : '/profile';

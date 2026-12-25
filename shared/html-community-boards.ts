@@ -93,6 +93,7 @@ export function computeHotHtmlItems(
   return picked.map(({ item, score }) => ({
     id: item.id,
     title: item.title,
+    i18n: item.i18n,
     category: item.category,
     authorName: item.authorName,
     coverUrl: item.coverUrl ?? null,

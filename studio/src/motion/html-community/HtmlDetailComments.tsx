@@ -177,7 +177,6 @@ export function HtmlDetailComments(props: HtmlDetailCommentsProps) {
 
   return (
     <>
-      <div className="om-html-detail-aside-backdrop" aria-hidden="true" onClick={onCloseAside} />
       <aside className="om-html-detail-aside" aria-label={t('Details & Comments')}>
         <div className="om-html-detail-aside-head">
           <div className="om-html-detail-aside-title-wrap">

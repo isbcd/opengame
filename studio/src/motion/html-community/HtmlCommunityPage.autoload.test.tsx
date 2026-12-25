@@ -9,6 +9,7 @@ import type {
 } from '../../../../shared/html-community';
 import { I18nProvider } from '../../i18n/I18n';
 import { HtmlCommunityPage } from './HtmlCommunityPage';
+import { subscribeEntitlementModal } from '../entitlementModalBus';
 import { htmlCommunityClient } from './htmlCommunityClient';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -166,6 +167,39 @@ describe('HtmlCommunityPage automatic scroll loading', () => {
     globalThis.IntersectionObserver = originalIO;
     if (originalRO) globalThis.ResizeObserver = originalRO;
     vi.restoreAllMocks();
+  });
+
+  it('opens sign-in before guest writes, links the creator and expands comments from the card', async () => {
+    const item = makeItem('orbit', 'Orbit', 'games', 'alice');
+    const feed = makeFeedResponse([item], null, 1);
+    feed.viewer.viewerId = 'guest';
+    feed.suggestedAuthors = [{ authorId: 'alice', authorName: 'Alice', primaryCategory: 'games', itemCount: 1, totalLikes: 1 }];
+    vi.spyOn(htmlCommunityClient, 'fetchFeed').mockResolvedValue(feed);
+    vi.spyOn(htmlCommunityClient, 'fetchItem').mockResolvedValue({
+      item, comments: [], related: [], viewer: { liked: false, bookmarked: false, reactions: [] },
+    });
+    const interact = vi.spyOn(htmlCommunityClient, 'interact').mockRejectedValue(new Error());
+    const follow = vi.spyOn(htmlCommunityClient, 'updateFollows');
+    const login = vi.fn();
+    const unsubscribe = subscribeEntitlementModal(login);
+    try {
+      root = createRoot(container);
+      await act(async () => {
+        root!.render(<I18nProvider locale="en"><HtmlCommunityPage
+          onRemixItem={() => {}} onOpenProfile={() => {}} onOpenMcp={() => {}} /></I18nProvider>);
+      });
+      expect(container.querySelector('.om-html-card-author')?.getAttribute('href')).toBe('/html-explore?author=alice');
+      for (const selector of ['[data-kind="like"]', '.om-html-bookmark-btn', '.om-html-follow-btn']) {
+        await act(async () => container.querySelector<HTMLElement>(selector)!.click());
+      }
+      expect(login).toHaveBeenCalledTimes(3);
+      expect(interact).not.toHaveBeenCalled();
+      expect(follow).not.toHaveBeenCalled();
+      await act(async () => container.querySelector<HTMLElement>('[data-kind="comment"]')!.click());
+      expect(document.querySelector('.om-html-detail-aside')).not.toBeNull();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('persists both follow and unfollow for categories, topics and creators across feed reloads', async () => {

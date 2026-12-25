@@ -1,3 +1,4 @@
+import { useHtmlCommunityWrite } from './useHtmlCommunityWrite';
 import { Dialog } from '@base-ui/react/dialog';
 import {
   useCallback,
@@ -84,6 +85,8 @@ type ViewerEngagement = {
 const EMPTY_VIEWER: ViewerEngagement = { liked: false, bookmarked: false, reactions: [] };
 
 export function HtmlCommunityDetailModal({
+  guest = false,
+  openComments = false,
   itemId,
   poolItems = [],
   onSelectItem,
@@ -94,6 +97,8 @@ export function HtmlCommunityDetailModal({
   onSelectTopic,
   onNotify,
 }: {
+  guest?: boolean;
+  openComments?: boolean;
   itemId: string | null;
   poolItems?: readonly HtmlCommunityItem[];
   onSelectItem?: (nextId: string) => void;
@@ -119,7 +124,9 @@ export function HtmlCommunityDetailModal({
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [asideOpen, setAsideOpen] = useState(false);
+  const write = useHtmlCommunityWrite(guest, onNotify);
+  const [asideOpen, setAsideOpen] = useState(openComments);
+  useEffect(() => { if (openComments) setAsideOpen(true); }, [openComments]);
   const [pinMode, setPinMode] = useState(false);
   const [pendingAnchor, setPendingAnchor] = useState<HtmlCommentAnchor | null>(null);
   const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
@@ -359,14 +366,9 @@ export function HtmlCommunityDetailModal({
     updater: (prev: ViewerEngagement) => ViewerEngagement,
   ) => {
     if (!activeItem) return;
-    setViewer(updater);
-    const res = await htmlCommunityClient
-      .interact(activeItem.id, payload)
-      .catch(err => {
-        logNonCriticalError(`toggle ${payload.action}`, err);
-        return null;
-      });
+    const res = await write(() => htmlCommunityClient.interact(activeItem.id, payload));
     if (res) {
+      setViewer(updater);
       setItem(res.item);
       onItemUpdated(res.item);
     }
@@ -392,23 +394,19 @@ export function HtmlCommunityDetailModal({
 
   const submitComment = async (body: string, parentId: string | null): Promise<boolean> => {
     if (!activeItem || !body.trim()) return false;
-    try {
-      const res = await htmlCommunityClient.addComment(activeItem.id, {
-        body: body.trim(),
-        parentId,
-        ...(pendingAnchor ? { anchor: pendingAnchor } : {}),
-      });
-      setComments(res.comments);
-      setPendingAnchor(null);
-      setPinMode(false);
-      const updated = { ...activeItem, stats: { ...activeItem.stats, comments: res.comments.length } };
-      setItem(updated);
-      onItemUpdated(updated);
-      return true;
-    } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : t('Could not post comment.'), 'error');
-      return false;
-    }
+    const res = await write(() => htmlCommunityClient.addComment(activeItem.id, {
+      body: body.trim(),
+      parentId,
+      ...(pendingAnchor ? { anchor: pendingAnchor } : {}),
+    }), t('Could not post comment.'));
+    if (!res) return false;
+    setComments(res.comments);
+    setPendingAnchor(null);
+    setPinMode(false);
+    const updated = { ...activeItem, stats: { ...activeItem.stats, comments: res.comments.length } };
+    setItem(updated);
+    onItemUpdated(updated);
+    return true;
   };
 
   const recordShare = () => {
