@@ -15,11 +15,11 @@ import { formatReasoningLabel, matchSupportedReasoning, resolveReasoningForModel
 import { LockedChatModels } from './LockedChatModels';
 import { chatModelPreviews, matchesChatModel } from './chatModelPreviews';
 import './chatModelPreviews.css';
-import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
+import { openBalanceGate, resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { useCloudPickerReturns } from '../motion/useAgentRuntimes';
-import { useAccountSummary } from '../motion/AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
@@ -164,6 +164,7 @@ export function AgentModelPicker({
   const trialModels = new Set(trial?.models.filter(rule => rule.requestKind === 'chat_completions').map(rule => rule.modelId));
   const cloudWeb = useCloudWebMode();
   const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null).isTeamNonOwner;
   const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
   // Touchpoint 05 (Agent model picker): the Year-End upgrade bar.
   const yearEndAgent = yearEndFields('ye_05', { account, campaign });
@@ -327,7 +328,7 @@ export function AgentModelPicker({
   const mixedPlans = !onGuestPick && previews.some(model => model.minPlan !== footerPlan);
   const showYearEnd = campaign && !locked.length && !query && runtimeOnline && activeRailChoice?.ready;
   const showPricing = mixedPlans || showYearEnd;
-  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId, modality: 'all' }, { enabled: showPricing && !isUltra && !cloudWeb });
+  const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId, modality: 'all' }, { enabled: showPricing && !isUltra && !isTeamNonOwner && !cloudWeb });
   const canBookmarkCurrent = Boolean(!query && currentEngineChoice?.ready && selectedModelMeta);
 
   // Favorites / Cross-agent model entries when viewing Favorites tab
@@ -894,19 +895,20 @@ export function AgentModelPicker({
           )}
         </div>
 
-        {!isUltra && footerPlan && !mixedPlans ? (
+        {!isUltra && !isTeamNonOwner && footerPlan && !mixedPlans ? (
           <Button variant="plain" className="om-sa-model-yearend-bar" onClick={() => openGate(footerPlan)}>
             <RemixIcon name="flashlight-fill" size={11} />
             <span className="om-sa-model-yearend-copy">{t('Upgrade plan for this model')}</span>
             <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
           </Button>
         ) : null}
-        {showPricing && !isUltra && (() => {
+        {showPricing && !isUltra && !isTeamNonOwner && (() => {
           const yearEndSource = productCampaignSource('header_pricing');
           const pricingHref = (persistAuthContext = false) => pickerPricingHref({
             locale, source: yearEndSource, entryId: campaignEntryId, studioId, account, cloudWeb, persistAuthContext,
           });
           const openPricingBar = (event: MouseEvent<HTMLAnchorElement>) => {
+            if (isTeamNonOwner) { event.preventDefault(); return; }
             const clickedId = campaignEntryId;
             if (mixedPlans) trackGate(clickedId);
             else if (showYearEnd) reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: studioId });
@@ -930,10 +932,7 @@ export function AgentModelPicker({
               href={pricingHref()}
               {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
               onClick={openPricingBar}
-              onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {
-                if (event.button !== 1) return;
-                openPricingBar(event);
-              }}
+              onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => { if (event.button === 1) openPricingBar(event); }}
             >
               {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
               {open && showYearEnd && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {
