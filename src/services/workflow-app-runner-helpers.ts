@@ -22,6 +22,29 @@ import type { Logger } from '../infra/logger.ts';
 export const DEFAULT_DRAMA_AD_CONFIG: WorkflowAppDramaAdConfig =
   BUILTIN_WORKFLOW_APPS.find((app) => app.slug === 'drama-ad')!.config.dramaAd!;
 
+const TURNAROUND_NO_TEXT_GUARDRAIL =
+  'Strictly no speech bubbles, no dialogue captions, no Chinese or English text labels, no watermarks.';
+
+export function buildDramaAdTurnaroundPrompt(input: {
+  readonly plan: WorkflowAppDramaPlan;
+  readonly config: WorkflowAppDramaAdConfig;
+  readonly adaptationNote?: string;
+  readonly feedback?: string;
+}): string {
+  const adjustSuffix = input.feedback?.trim() ? ` Refinement: ${input.feedback.trim()}.` : '';
+  const adaptationSuffix = input.adaptationNote?.trim()
+    ? ` Adaptation note: ${input.adaptationNote.trim()}.`
+    : '';
+  if (input.plan.turnaroundPrompt?.trim()) {
+    return `${input.plan.turnaroundPrompt.trim()}${adaptationSuffix}${adjustSuffix} ${TURNAROUND_NO_TEXT_GUARDRAIL}`;
+  }
+  const castDesc = input.plan.characters
+    .map((c) => `${c.name}: ${c.appearance}; wardrobe: ${c.wardrobe}`)
+    .join(' | ');
+  const propSuffix = input.plan.productProp?.trim() ? ` Key prop: ${input.plan.productProp.trim()}.` : '';
+  return `${input.config.turnaroundPromptPrefix}. Style: ${input.plan.visualStyle}. Characters: ${castDesc}.${propSuffix}${adaptationSuffix}${adjustSuffix} ${TURNAROUND_NO_TEXT_GUARDRAIL}`;
+}
+
 export function renderPromptTemplate(template: string, values: Record<string, string | undefined>): string {
   return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
     const val = values[key];
@@ -36,7 +59,7 @@ export interface WorkflowAppLlmPlanInput {
   readonly config: WorkflowAppDramaAdConfig;
   readonly requestId: string;
   readonly actor?: AuthContext;
-  readonly onHeartbeat?: () => Promise<void>;
+  readonly onHeartbeat?: () => Promise<boolean | void>;
 }
 
 export interface WorkflowAppLlmPort {

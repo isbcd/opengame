@@ -9,8 +9,10 @@ import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { MediaJobPort } from '../../src/routes/models.ts';
 import { adaptAmrVideoPayloadFromRejection } from '../../src/services/amr-video-adaptation.ts';
 import {
+  WorkflowAppLeaseLostError,
   createPilotWorkflowAppLlmPort,
   extractJsonObjectFromText,
+  normalizeParsedDramaPlan,
   selectPilotTextModel,
 } from '../../src/services/workflow-app-llm.ts';
 import {
@@ -514,5 +516,121 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     assert.equal(selectPilotTextModel(models, 'gemini-3.8-flash')?.id, 'gemini-3.8-flash');
     assert.equal(selectPilotTextModel(models, 'nonexistent-model')?.id, 'gemini-3.8-flash');
     assert.equal(selectPilotTextModel([{ provider: 'anthropic', id: 'claude-sonnet-4-6', default: true }], 'missing')?.id, 'claude-sonnet-4-6');
+  });
+
+  it('maps Pilot input failure reason codes, clamps beat count to config.shotCount, and cancels Pilot turn when run lease is lost', async () => {
+    // 1. Clamp verbose LLM beats to configured shotCount (prevents cost overrun beyond 6-shot estimate).
+    const verbose = {
+      ...sampleFairyTaleLlmJson(),
+      beats: Array.from({ length: 10 }, (_, idx) => ({
+        index: idx + 1,
+        durationSec: 5,
+        camera: `Shot ${idx + 1}`,
+        action: `Action ${idx + 1}`,
+        dialogue: `Line ${idx + 1}`,
+        visualPrompt: `Prompt ${idx + 1}`,
+      })),
+    };
+    const clamped = normalizeParsedDramaPlan(verbose, {
+      title: 'Verbose',
+      config: { ...DRAMA_AD_CONFIG, shotCount: 6 },
+    });
+    assert.equal(clamped.beats.length, 6);
+
+    // 2. Map status.reason='quota_exceeded' (when status.error is absent) to friendly top-up guidance.
+    const revokedReason: string[] = [];
+    const quotaLlm = createPilotWorkflowAppLlmPort({
+      config: {
+        PILOT_URLS: 'http://amr-pilot.internal:8080',
+        AMR_API_INTERNAL_URL: 'http://amr-api.internal',
+        OPENDESIGN_API_URL: 'https://amr-api.example.test',
+        OPENGAME_INTERNAL_API_TOKEN: 'svc-token',
+      },
+      amrPilotAuth: {
+        async resolveIdentity() {
+          return { actor: 'usr_1', workspace: 'ws_1' };
+        },
+        async issuePilotGrant(identity) {
+          return makeFakePilotGrant(identity.actor, identity.workspace);
+        },
+        async revokePilotGrant(grant) {
+          revokedReason.push(grant.id);
+        },
+      },
+      fetchImpl: async (url, init) => {
+        const href = String(url);
+        const method = init?.method ?? 'GET';
+        if (href.endsWith('/v1/models')) return Response.json({ models: [{ provider: 'google', id: 'gemini-3.8-flash', default: true }] });
+        if (href.endsWith('/v1/sessions') && method === 'POST') return Response.json({ sessionId: 'sess_q' });
+        if (href.endsWith('/v1/sessions/sess_q/inputs') && method === 'POST') return Response.json({ commandId: 'cmd_q' });
+        return Response.json({ state: 'failed', reason: 'quota_exceeded', finalCursor: null });
+      },
+      pollInitialMs: 1,
+      pollMaxMs: 2,
+    });
+    assert.ok(quotaLlm);
+    await assert.rejects(
+      quotaLlm.planDramaAd({
+        title: 'Quota test',
+        script: FAIRY_TALE_SCRIPT,
+        config: DRAMA_AD_CONFIG,
+        requestId: 'run_quota',
+        actor: makeAuth(),
+      }),
+      /Insufficient balance/,
+    );
+    assert.deepEqual(revokedReason, ['grant_123']);
+
+    // 3. Cancel Pilot turn & abort cleanly without clobbering cancelled run when heartbeat reports lease loss.
+    const cancelledUrls: string[] = [];
+    const revokedCancel: string[] = [];
+    const cancelLlm = createPilotWorkflowAppLlmPort({
+      config: {
+        PILOT_URLS: 'http://amr-pilot.internal:8080',
+        AMR_API_INTERNAL_URL: 'http://amr-api.internal',
+        OPENDESIGN_API_URL: 'https://amr-api.example.test',
+        OPENGAME_INTERNAL_API_TOKEN: 'svc-token',
+      },
+      amrPilotAuth: {
+        async resolveIdentity() {
+          return { actor: 'usr_1', workspace: 'ws_1' };
+        },
+        async issuePilotGrant(identity) {
+          return makeFakePilotGrant(identity.actor, identity.workspace);
+        },
+        async revokePilotGrant(grant) {
+          revokedCancel.push(grant.id);
+        },
+      },
+      fetchImpl: async (url, init) => {
+        const href = String(url);
+        const method = init?.method ?? 'GET';
+        if (href.endsWith('/v1/models')) return Response.json({ models: [{ provider: 'google', id: 'gemini-3.8-flash', default: true }] });
+        if (href.endsWith('/v1/sessions') && method === 'POST') return Response.json({ sessionId: 'sess_cancel' });
+        if (href.endsWith('/v1/sessions/sess_cancel/inputs') && method === 'POST') return Response.json({ commandId: 'cmd_c' });
+        if (href.endsWith('/v1/sessions/sess_cancel/cancel') && method === 'POST') {
+          cancelledUrls.push(href);
+          return Response.json({ commandId: 'cmd_cancel' });
+        }
+        return Response.json({ state: 'processing' });
+      },
+      pollInitialMs: 2,
+      pollMaxMs: 2,
+      heartbeatIntervalMs: 1,
+    });
+    assert.ok(cancelLlm);
+    await assert.rejects(
+      cancelLlm.planDramaAd({
+        title: 'Cancel test',
+        script: FAIRY_TALE_SCRIPT,
+        config: DRAMA_AD_CONFIG,
+        requestId: 'run_cancel',
+        actor: makeAuth(),
+        onHeartbeat: async () => false,
+      }),
+      WorkflowAppLeaseLostError,
+    );
+    assert.equal(cancelledUrls.length, 1);
+    assert.deepEqual(revokedCancel, ['grant_123']);
   });
 });

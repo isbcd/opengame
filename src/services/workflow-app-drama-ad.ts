@@ -16,6 +16,7 @@ import type { Logger } from '../infra/logger.ts';
 import type { MediaJobPort } from '../routes/models.ts';
 import {
   DEFAULT_DRAMA_AD_CONFIG,
+  buildDramaAdTurnaroundPrompt,
   pad2,
   parseMediaJobPayload,
   resolveLiveImageModel,
@@ -26,6 +27,7 @@ import {
   type WorkflowAppAssetByteReader,
   type WorkflowAppLlmPort,
 } from './workflow-app-runner-helpers.ts';
+import { WorkflowAppLeaseLostError } from './workflow-app-llm.ts';
 import type { WorkflowAppStitchPort } from './workflow-app-stitcher.ts';
 import type { WorkflowAppsStore } from './workflow-apps-store.ts';
 
@@ -98,17 +100,23 @@ export async function advanceDramaAdRun(
       return;
     }
     const requestId = `${run.runId}_llm_plan`;
-    const plan = await ctx.llm.planDramaAd({
-      title: run.title,
-      script: run.input.script || run.title,
-      adaptationNote: run.input.adaptationNote,
-      config: cfg,
-      requestId,
-      actor,
-      onHeartbeat: async () => {
-        await ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs);
-      },
-    });
+    let plan;
+    try {
+      plan = await ctx.llm.planDramaAd({
+        title: run.title,
+        script: run.input.script || run.title,
+        adaptationNote: run.input.adaptationNote,
+        config: cfg,
+        requestId,
+        actor,
+        onHeartbeat: () => ctx.store.renewRunLease(run.workspaceId, run.runId, ctx.workerId, ctx.leaseMs),
+      });
+    } catch (error) {
+      if (error instanceof WorkflowAppLeaseLostError) {
+        return;
+      }
+      throw error;
+    }
 
     const finishedIso = new Date().toISOString();
     const outputs: Record<string, WorkflowAppArtifactRecord> = {
@@ -190,22 +198,12 @@ export async function advanceDramaAdRun(
       }
       const liveModels = await loadLiveModels(ctx, actor);
       const resolvedImage = resolveLiveImageModel(cfg.imageModel, liveModels, '3:2');
-      const adjustSuffix = turnaround?.feedback?.trim() ? ` Refinement: ${turnaround.feedback.trim()}.` : '';
-      const adaptationSuffix = run.input.adaptationNote?.trim()
-        ? ` Adaptation note: ${run.input.adaptationNote.trim()}.`
-        : '';
-      const noTextGuardrail =
-        'Strictly no speech bubbles, no dialogue captions, no Chinese or English text labels, no watermarks.';
-      let prompt: string;
-      if (state.plan.turnaroundPrompt?.trim()) {
-        prompt = `${state.plan.turnaroundPrompt.trim()}${adaptationSuffix}${adjustSuffix} ${noTextGuardrail}`;
-      } else {
-        const castDesc = state.plan.characters
-          .map((c) => `${c.name}: ${c.appearance}; wardrobe: ${c.wardrobe}`)
-          .join(' | ');
-        const propSuffix = state.plan.productProp?.trim() ? ` Key prop: ${state.plan.productProp.trim()}.` : '';
-        prompt = `${cfg.turnaroundPromptPrefix}. Style: ${state.plan.visualStyle}. Characters: ${castDesc}.${propSuffix}${adaptationSuffix}${adjustSuffix} ${noTextGuardrail}`;
-      }
+      const prompt = buildDramaAdTurnaroundPrompt({
+        plan: state.plan,
+        config: cfg,
+        adaptationNote: run.input.adaptationNote,
+        feedback: turnaround?.feedback,
+      });
 
       const submitted = parseMediaJobPayload(
         await ctx.mediaJobs.submitGeneration(actor, {

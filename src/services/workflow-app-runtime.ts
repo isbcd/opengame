@@ -99,6 +99,12 @@ export function mountWorkflowAppsApi(
   const llm = deps.config
     ? createPilotWorkflowAppLlmPort({ config: deps.config, logger: deps.logger })
     : undefined;
+  if (deps.config && !llm) {
+    deps.logger.warn(
+      'Workflow apps Pilot LLM planner is not configured (missing PILOT_URLS or internal auth token); falling back to deterministic planner',
+      { hasPilotUrls: Boolean(deps.config.PILOT_URLS?.trim()) },
+    );
+  }
   return mountWorkflowAppRoutes(app, {
     authenticate: deps.authenticate,
     db: deps.db,

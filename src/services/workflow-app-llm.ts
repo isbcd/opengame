@@ -22,6 +22,13 @@ interface PilotHistoryItem {
   readonly text?: string;
 }
 
+export class WorkflowAppLeaseLostError extends Error {
+  constructor() {
+    super('Workflow run lease lost or run cancelled during LLM script planning');
+    this.name = 'WorkflowAppLeaseLostError';
+  }
+}
+
 export interface PilotWorkflowAppLlmDeps {
   readonly config: Pick<AppConfig, 'PILOT_URLS'> & Parameters<typeof amrPilotAuthFromConfig>[0];
   readonly amrPilotAuth?: Pick<AmrPilotAuthClient, 'resolveIdentity' | 'issuePilotGrant' | 'revokePilotGrant'>;
@@ -29,6 +36,7 @@ export interface PilotWorkflowAppLlmDeps {
   readonly logger?: Logger;
   readonly pollInitialMs?: number;
   readonly pollMaxMs?: number;
+  readonly heartbeatIntervalMs?: number;
   readonly timeoutMs?: number;
 }
 
@@ -121,7 +129,8 @@ export function normalizeParsedDramaPlan(
     throw new Error('LLM script planner returned no storyboard shots');
   }
 
-  const beats: WorkflowAppPlanBeat[] = rawBeats.slice(0, 12).map((raw, idx) => {
+  const maxShots = Math.max(1, Math.min(12, input.config.shotCount || 6));
+  const beats: WorkflowAppPlanBeat[] = rawBeats.slice(0, maxShots).map((raw, idx) => {
     const item = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     const rawDur = typeof item.durationSec === 'number' && Number.isFinite(item.durationSec) && item.durationSec > 0
       ? Math.round(item.durationSec)
@@ -287,7 +296,23 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
   const fetchImpl = deps.fetchImpl ?? fetch;
   const pollInitialMs = deps.pollInitialMs ?? 400;
   const pollMaxMs = deps.pollMaxMs ?? 2_000;
+  const heartbeatIntervalMs = deps.heartbeatIntervalMs ?? 5_000;
   const timeoutMs = deps.timeoutMs ?? 90_000;
+
+  async function cancelPilotTurn(baseUrl: string, sessionId: string, token: string, requestId: string): Promise<void> {
+    await pilotJson(baseUrl, `/v1/sessions/${encodeURIComponent(sessionId)}/cancel`, token, {
+      method: 'POST',
+      body: { requestId: `${requestId}_c`.slice(0, 120) },
+      timeoutMs: 5_000,
+    }).catch((error) => {
+      // fail-open: best-effort Pilot turn cancellation when run is cancelled, lease is lost, or planning times out.
+      deps.logger?.warn('Failed to cancel in-flight workflow-app Pilot turn', {
+        requestId,
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
 
   async function pilotJson<T>(
     baseUrl: string,
@@ -389,11 +414,16 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
         let consecutivePollErrors = 0;
         for (;;) {
           if (Date.now() > deadline) {
+            await cancelPilotTurn(activeBaseUrl, sessionId, token, input.requestId);
             throw new Error('Script analysis timed out waiting for LLM response');
           }
-          if (input.onHeartbeat && Date.now() - lastHeartbeat >= 15_000) {
-            await input.onHeartbeat();
+          if (input.onHeartbeat && Date.now() - lastHeartbeat >= heartbeatIntervalMs) {
+            const stillOwned = await input.onHeartbeat();
             lastHeartbeat = Date.now();
+            if (stillOwned === false) {
+              await cancelPilotTurn(activeBaseUrl, sessionId, token, input.requestId);
+              throw new WorkflowAppLeaseLostError();
+            }
           }
           let status: {
             state?: string;
@@ -417,9 +447,10 @@ export function createPilotWorkflowAppLlmPort(deps: PilotWorkflowAppLlmDeps): Wo
           }
           if (status.state === 'completed') break;
           if (status.state === 'failed' || status.state === 'cancelled') {
+            const failureCode = status.error?.code ?? status.reason ?? undefined;
             throw new Error(
               formatPilotFailureMessage(
-                status.error?.code,
+                failureCode,
                 status.error?.message || status.reason || `Script analysis ${status.state}`,
               ),
             );
