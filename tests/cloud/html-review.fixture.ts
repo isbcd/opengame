@@ -37,13 +37,15 @@ export function payload(target: ReviewTarget, messageId: string, decision: Revie
   };
 }
 
-export function signed(data: unknown, options: { seconds?: number; plaintext?: boolean; nonce?: string; wrongKey?: boolean } = {}) {
+export function signed(data: unknown, options: {
+  seconds?: number; timestamp?: string; plaintext?: boolean; nonce?: string; wrongKey?: boolean;
+} = {}) {
   const iv = randomBytes(16);
   const key = createHash('sha256').update(options.wrongKey ? randomUUID() : settings.encryptKey).digest();
   const aes = createCipheriv('aes-256-cbc', key, iv);
   const encrypt = Buffer.concat([iv, aes.update(JSON.stringify(data)), aes.final()]).toString('base64');
   const body = JSON.stringify(options.plaintext ? data : { encrypt }, null, 2);
-  const time = String(Math.floor(Date.now() / 1000) + (options.seconds ?? 0));
+  const time = options.timestamp ?? String(Math.floor(Date.now() / 1000) + (options.seconds ?? 0));
   const nonce = options.nonce ?? randomUUID();
   const signature = createHash('sha256').update(time + nonce + settings.encryptKey + body).digest('hex');
   return { method: 'POST', body, headers: {

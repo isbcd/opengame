@@ -27,6 +27,37 @@ function equal(a: string, b: string) {
   return timingSafeEqual(digest(a), digest(b));
 }
 
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function callbackTime(timestamp: string): number | null {
+  if (/^\d{10}$/.test(timestamp)) return Number(timestamp) * 1000;
+  // The Lark Go card sample uses an RFC 850 date with CST (Beijing, UTC+8).
+  const match = /^([A-Z][a-z]+), (\d{2})-([A-Z][a-z]{2})-(\d{2}) ([01]\d|2[0-3]):([0-5]\d):([0-5]\d) CST$/.exec(timestamp);
+  if (!match) return null;
+  const [, weekday, day, month, year, hour, minute, second] = match;
+  const monthIndex = months.indexOf(month);
+  if (monthIndex < 0) return null;
+  // Check the local calendar before applying the offset. Date.UTC normalizes invalid dates.
+  const local = new Date(Date.UTC(2000 + Number(year), monthIndex, Number(day), Number(hour), Number(minute), Number(second)));
+  if (local.getUTCDate() !== Number(day) || weekdays[local.getUTCDay()] !== weekday) return null;
+  return local.getTime() - 8 * 60 * 60 * 1000;
+}
+
+function timestampFormat(value: string) {
+  if (!value) return 'empty';
+  if (/^\d{13}$/.test(value)) return 'digits_13';
+  if (/^\d{16}$/.test(value)) return 'digits_16';
+  if (/^\d{19}$/.test(value)) return 'digits_19';
+  if (/^[A-Za-z]+, \d{1,2}-[A-Za-z]+-\d{2,4} /.test(value)) return 'rfc850_like';
+  if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return 'iso8601_like';
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? [+-]\d{4} \S+/.test(value)) {
+    return value.includes(' m=+') ? 'datetime_offset_monotonic' : 'datetime_offset';
+  }
+  if (/^[A-Za-z]+, \d{1,2} [A-Za-z]+ \d{4} /.test(value)) return 'rfc1123_like';
+  return 'other';
+}
+
 type Rejection =
   | 'bad_nonce' | 'bad_timestamp' | 'expired_timestamp' | 'bad_signature' | 'missing_signature'
   | 'bad_envelope' | 'decrypt_failed' | 'bad_payload' | 'bad_shape' | 'token' | 'app' | 'chat';
@@ -38,10 +69,11 @@ function decode(headers: Headers, body: Buffer, key: string): Rejection | { nonc
   if (signature !== null) {
     nonce = headers.get('X-Lark-Request-Nonce');
     if (!nonce || nonce.length > 128) return 'bad_nonce';
-    if (!/^\d{10}$/.test(timestamp)) return 'bad_timestamp';
-    if (Math.abs(Date.now() - Number(timestamp) * 1000) > 300_000) return 'expired_timestamp';
     const digest = createHash('sha256').update(timestamp).update(nonce).update(key).update(body).digest('hex');
     if (!equal(signature, digest)) return 'bad_signature';
+    const time = callbackTime(timestamp);
+    if (time === null) return 'bad_timestamp';
+    if (Math.abs(Date.now() - time) > 300_000) return 'expired_timestamp';
   }
   const { encrypt } = envelope.parse(JSON.parse(body.toString('utf8')));
   const bytes = Buffer.from(encrypt, 'base64');
@@ -68,7 +100,10 @@ export function createFeishuReviewRoutes(config: ReviewConfig, apply: Apply, log
   if (!settings) return app;
   app.post('/feishu', bodyLimit({ maxSize: 64 * 1024 }), async c => {
     const reject = (reason: Rejection, fields?: string[]) => {
-      logger.warn('html_review_callback_rejected', fields?.length ? { reason, fields } : { reason });
+      const details = reason === 'bad_timestamp'
+        ? { timestampFormat: timestampFormat(c.req.header('X-Lark-Request-Timestamp') ?? '') }
+        : fields?.length ? { fields } : {};
+      logger.warn('html_review_callback_rejected', { reason, ...details });
       return c.body(null, 403);
     };
     let request: ReturnType<typeof decode>;

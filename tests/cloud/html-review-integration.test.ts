@@ -6,7 +6,7 @@ import type { HtmlCommunityItem } from '../../shared/html-community.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { createCardSender } from '../../src/services/html-community/review-card.ts';
-import { config, payload, pgOnly, pgReview, settings, signed } from './html-review.fixture.ts';
+import { config, payload, pgOnly, pgReview, reviewerA, settings, signed } from './html-review.fixture.ts';
 
 test('a queued card opens an isolated pending upload and approval publishes it', pgOnly, async t => {
   const { createApiApp } = await import('../../src/entrypoints/api.ts');
@@ -62,12 +62,38 @@ test('a queued card opens an isolated pending upload and approval publishes it',
   assert.equal(await (await file()).text(), files[0].text);
   const button = elements[3].columns[0].elements[0].behaviors[0].value;
   assert.equal(button.decision, 'approved');
-  const click = signed(payload(button, h.messages.get(uuid)!, button.decision));
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Shanghai', weekday: 'long', day: '2-digit', month: 'short', year: '2-digit',
+    hour: '2-digit', hourCycle: 'h23', minute: '2-digit', second: '2-digit',
+  }).formatToParts();
+  const { weekday, day, month, year, hour, minute, second } = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  const timestamp = `${weekday}, ${day}-${month}-${year} ${hour}:${minute}:${second} CST`;
+  const { header, event } = payload(button, h.messages.get(uuid)!, button.decision);
+  const card = {
+    schema: '2.0',
+    header: { ...header, create_time: String(Date.now() * 1000), tenant_key: randomUUID() },
+    event: { ...event, token: randomUUID(), host: 'im_message', operator: { ...event.operator, user_id: randomUUID() } },
+  };
+  const click = signed(card, { timestamp });
   const route = '/motion-api/html-review/feishu';
   assert.equal((await runtime.app.request(previewOrigin + route, click)).status, 403);
+  const post = (data: unknown) => runtime.app.request(h.appOrigin + route, signed(data, { timestamp }));
+  for (const invalid of [
+    { ...card, header: { ...header, token: randomUUID() } },
+    { ...card, header: { ...header, app_id: randomUUID() } },
+    { ...card, event: { ...event, context: { ...event.context, open_chat_id: randomUUID() } } },
+  ]) assert.equal((await post(invalid)).status, 403);
+  const visitor = await post({ ...card, event: { ...event, operator: { open_id: randomUUID() } } });
+  assert.match(await visitor.text(), /没有审核权限/);
+  const stale = await post({ ...card, event: { ...event, action: {
+    ...event.action, value: { ...button, version: 'a'.repeat(64) },
+  } } });
+  assert.match(await stale.text(), /无效/);
+  assert.deepEqual(await h.logs(), []);
   const result = await runtime.app.request(h.appOrigin + route, click);
   assert.equal(result.status, 200);
   assert.match(await result.text(), /审核已完成/);
+  assert.deepEqual(await h.logs(), [{ actor_id: reviewerA, decision: 'approved' }]);
   assert.equal(await listed(), true);
   assert.equal((await runtime.app.request(share)).status, 200);
   assert.equal((await open()).status, 403);
