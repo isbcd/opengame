@@ -572,7 +572,9 @@ it.each(['browser', 'legacy', 'supported'])('does not submit on return in a %s h
     gateway.mockResolvedValue({ job: job('edit', 60, 'failed') });
     await act(async () => {
       window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('od-jobs-v1-ready'));
       window.dispatchEvent(new Event('online'));
+      window.dispatchEvent(new Event('od-jobs-v1-reconcile'));
       window.dispatchEvent(new Event('focus'));
       await vi.advanceTimersByTimeAsync(600);
     });
@@ -594,6 +596,7 @@ it.each(['late', 'present'])('registers once and reconciles only by ID with a %s
   const report = vi.fn().mockResolvedValue({ ok: true, data: null });
   vi.stubGlobal('odJobsV1', arrival === 'late' ? undefined : { report });
   try {
+    const listen = vi.spyOn(window, 'addEventListener');
     await render();
     vi.stubGlobal('odJobsV1', { report });
     const ready = () => window.dispatchEvent(new Event('od-jobs-v1-ready'));
@@ -621,8 +624,43 @@ it.each(['late', 'present'])('registers once and reconciles only by ID with a %s
     const remove = vi.spyOn(window, 'removeEventListener');
     await act(async () => root.render(<AssetsPage active={false} />));
     for (const name of ['od-jobs-v1-ready', 'od-jobs-v1-reconcile']) {
-      expect(remove).toHaveBeenCalledWith(name, expect.any(Function));
+      const registrations = listen.mock.calls.filter(([event]) => event === name);
+      expect(registrations).toHaveLength(1);
+      expect(remove).toHaveBeenCalledWith(name, registrations[0][1]);
     }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('ignores event payloads without a bridge and registers again after returning', async () => {
+  const report = vi.fn().mockResolvedValue({ ok: true, data: null });
+  vi.stubGlobal('odJobsV1', undefined);
+  try {
+    await render();
+    const gateway = vi.mocked(gatewayRequest).mockClear();
+    vi.mocked(assetRequest).mockClear();
+    const detail = vi.fn(() => ({ report }));
+    for (const name of ['od-jobs-v1-ready', 'od-jobs-v1-reconcile']) {
+      window.dispatchEvent(Object.defineProperty(new Event(name), 'detail', { get: detail }));
+    }
+    expect(detail).not.toHaveBeenCalled();
+    expect(gateway).not.toHaveBeenCalled();
+    expect(assetRequest).not.toHaveBeenCalled();
+    await act(async () => root.render(<AssetsPage active={false} />));
+    vi.stubGlobal('odJobsV1', { report });
+    const listen = vi.spyOn(window, 'addEventListener');
+    window.dispatchEvent(new Event('od-jobs-v1-ready'));
+    expect(listen).not.toHaveBeenCalledWith('od-jobs-v1-reconcile', expect.any(Function));
+    vi.stubGlobal('odJobsV1', undefined);
+    await render();
+    vi.stubGlobal('odJobsV1', { report });
+    window.dispatchEvent(new Event('od-jobs-v1-ready'));
+    expect(report).not.toHaveBeenCalled();
+    await click('Selected picture');
+    await click('Edit as new version');
+    await click('Submit fixture task');
+    expect(report).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllGlobals();
   }
