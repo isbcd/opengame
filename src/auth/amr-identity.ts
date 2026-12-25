@@ -12,6 +12,7 @@ import {
   type WorkspaceRole,
 } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { protectIdentityCache } from './key-value-cache.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
@@ -21,8 +22,9 @@ import {
   type AuthStore,
   type MembershipResolution,
 } from './store.ts';
+import { IdentityLookups, type LookupOptions } from './amr-identity-lookups.ts';
 
-export const MAX_AMR_IDENTITY_CACHE_TTL_SEC = 60;
+export { amrIdentityCacheKey, MAX_AMR_IDENTITY_CACHE_TTL_SEC, type LookupOptions } from './amr-identity-lookups.ts';
 
 export type OneTapPlanTier = DesktopHandoffPlanTier;
 
@@ -173,13 +175,9 @@ export function mapAmrRoleToMotionRole(role: AmrWorkspaceRole): WorkspaceRole {
   }
 }
 
-export function amrIdentityCacheKey(authUserId: string, externalWorkspaceId?: string | null): string {
-  const wsPart = externalWorkspaceId?.trim() || 'default';
-  return `om:amr:id:${authUserId}:${wsPart}`;
-}
-
 export interface AmrIdentityClientOptions {
   apiUrl: string;
+  rejectReadRedirects?: boolean;
   internalToken: string;
   /** Dedicated internal-only AMR base URL for One Tap S2S endpoints (required for One Tap; never falls back to apiUrl). */
   oneTapApiUrl?: string;
@@ -193,14 +191,10 @@ export interface AmrIdentityClientOptions {
 }
 
 export function amrIdentityClientFromAppConfig(
-  config: Pick<
-    AppConfig,
-    | 'OPENDESIGN_API_URL'
-    | 'OPENDESIGN_INTERNAL_API_TOKEN'
-    | 'OPENDESIGN_S2S_API_KEY'
-    | 'OPENDESIGN_ONE_TAP_INTERNAL_URL'
-    | 'OPENDESIGN_ONE_TAP_INTERNAL_TOKEN'
-    | 'AMR_IDENTITY_CACHE_TTL_SEC'
+  config: Pick<AppConfig,
+    | 'OPENDESIGN_API_URL' | 'OPENDESIGN_INTERNAL_API_TOKEN' | 'OPENDESIGN_S2S_API_KEY'
+    | 'OPENDESIGN_ONE_TAP_INTERNAL_URL' | 'OPENDESIGN_ONE_TAP_INTERNAL_TOKEN'
+    | 'AMR_IDENTITY_INTERNAL_URL' | 'AMR_IDENTITY_CACHE_TTL_SEC'
   >,
   cache?: AuthKeyValueCache,
   logger?: Pick<Logger, 'warn'>,
@@ -209,7 +203,8 @@ export function amrIdentityClientFromAppConfig(
   const token = config.OPENDESIGN_INTERNAL_API_TOKEN ?? config.OPENDESIGN_S2S_API_KEY;
   if (!token) return undefined;
   return new AmrIdentityClient({
-    apiUrl: config.OPENDESIGN_API_URL,
+    apiUrl: config.AMR_IDENTITY_INTERNAL_URL ?? config.OPENDESIGN_API_URL,
+    rejectReadRedirects: Boolean(config.AMR_IDENTITY_INTERNAL_URL),
     internalToken: token,
     oneTapApiUrl: config.OPENDESIGN_ONE_TAP_INTERNAL_URL,
     oneTapInternalToken: config.OPENDESIGN_ONE_TAP_INTERNAL_TOKEN,
@@ -230,81 +225,70 @@ export function amrIdentityClientFromAppConfig(
  */
 export class AmrIdentityClient {
   private readonly apiUrl: string;
+  private readonly rejectReadRedirects: boolean;
   private readonly internalToken: string;
   private readonly oneTapApiUrl: string | undefined;
   private readonly oneTapInternalToken: string | undefined;
-  private readonly cache?: AuthKeyValueCache;
-  private readonly cacheTtlSec: number;
+  private readonly lookups: IdentityLookups;
   private readonly timeoutMs: number;
   private readonly fetcher: typeof fetch;
   private readonly logger: Pick<Logger, 'warn'>;
 
-  constructor(options: AmrIdentityClientOptions) {
+  constructor(input: AmrIdentityClientOptions) {
+    const options = { ...input, cache: input.cache && protectIdentityCache(input.cache) };
+    this.rejectReadRedirects = options.rejectReadRedirects ?? false;
     this.apiUrl = options.apiUrl.replace(/\/$/, '');
     this.internalToken = options.internalToken;
     const rawOneTapUrl = options.oneTapApiUrl?.trim();
     const rawOneTapToken = options.oneTapInternalToken?.trim();
     this.oneTapApiUrl = rawOneTapUrl ? rawOneTapUrl.replace(/\/$/, '') : undefined;
     this.oneTapInternalToken = rawOneTapToken || undefined;
-    this.cache = options.cache;
-    this.cacheTtlSec = Math.min(
-      MAX_AMR_IDENTITY_CACHE_TTL_SEC,
-      Math.max(1, Math.floor(options.cacheTtlSec ?? MAX_AMR_IDENTITY_CACHE_TTL_SEC)),
-    );
     this.timeoutMs = options.timeoutMs ?? 5_000;
     this.fetcher = options.fetcher ?? fetch;
     this.logger = options.logger ?? createLogger();
+    this.lookups = new IdentityLookups({
+      cache: options.cache,
+      cacheTtlSec: options.cacheTtlSec,
+      timeoutMs: this.timeoutMs,
+      timeoutError: () => this.unavailable('timeout', 'Temporarily unable to verify login state with OpenDesign account service.', {}),
+      fetchIdentity: (id, query, signal) => this.fetchIdentity(id, query, signal),
+    });
   }
 
   isOneTapConfigured(): boolean {
     return Boolean(this.oneTapApiUrl && this.oneTapInternalToken);
   }
 
-  private unavailable(
-    reason: LookupFailureReason,
-    message: string,
-    context: { upstreamStatus?: number; cause?: unknown },
-  ): CloudError {
+  private unavailable(reason: LookupFailureReason, message: string, context: { upstreamStatus?: number; cause?: unknown }): CloudError {
     const diagnosticId = randomUUID();
     this.logger.warn('AMR identity lookup unavailable', {
       diagnosticId,
       reason,
       upstreamStatus: context.upstreamStatus,
     });
-    return new CloudError('AUTH_UNAVAILABLE', message, { status: 503, details: { diagnosticId }, cause: context.cause });
+    // Transport causes can include account URLs or credentials, even if toJSON omits them.
+    return new CloudError('AUTH_UNAVAILABLE', message, { status: 503, details: { diagnosticId } });
   }
 
-  async lookupIdentity(
+  lookupIdentity(authUserId: string, options?: LookupOptions): Promise<AmrIdentityLookupResult> {
+    return this.lookups.lookupIdentity(authUserId, options);
+  }
+
+  private async fetchIdentity(
     authUserId: string,
-    options: { externalWorkspaceId?: string | null; bypassCache?: boolean; strictGame?: boolean } = {},
+    options: Pick<LookupOptions, 'externalWorkspaceId' | 'strictGame'>,
+    signal: AbortSignal,
   ): Promise<AmrIdentityLookupResult> {
-    const cacheKey = amrIdentityCacheKey(authUserId, options.externalWorkspaceId);
-
-    if (this.cache && !options.bypassCache && !options.strictGame) {
-      const cached = await this.cache.get(cacheKey);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached) as AmrIdentityLookupResponse;
-          if (parsed && parsed.active === true && parsed.workspace) {
-            return { kind: 'ok', data: parsed };
-          }
-        } catch {
-          await this.cache.del(cacheKey);
-        }
-      }
-    }
-
     const url = new URL(`${this.apiUrl}/api/internal/identity/${encodeURIComponent(authUserId)}`);
     if (options.externalWorkspaceId) {
       url.searchParams.set('workspaceId', options.externalWorkspaceId);
     }
 
-    const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
       response = await this.fetcher(url.toString(), {
         method: 'GET',
-        ...(options.strictGame && { redirect: 'error' }),
+        ...((this.rejectReadRedirects || options.strictGame) && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.internalToken,
           Accept: 'application/json',
@@ -312,13 +296,15 @@ export class AmrIdentityClient {
         signal,
       });
     } catch (cause) {
+      signal.throwIfAborted();
       throw this.unavailable(
-        signal.aborted ? 'timeout' : 'transport',
+        'transport',
         'Temporarily unable to verify login state with OpenDesign account service.',
         { cause },
       );
     }
 
+    signal.throwIfAborted();
     if (response.status >= 500 || response.status === 429 ||
         (options.strictGame && response.status !== 200 && response.status !== 404)) {
       throw this.unavailable(
@@ -330,6 +316,7 @@ export class AmrIdentityClient {
 
     const rawBody = (await response.json().catch(() => null)) as Record<string, unknown> | null;
 
+    signal.throwIfAborted();
     if (options.strictGame && (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') ||
         !rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody))) {
       throw this.unavailable('invalid_response', 'Invalid Game identity response.', { upstreamStatus: response.status });
@@ -350,7 +337,7 @@ export class AmrIdentityClient {
 
     if (!response.ok || !rawBody) {
       throw this.unavailable(
-        !response.ok ? 'upstream_http' : signal.aborted ? 'timeout' : 'invalid_response',
+        !response.ok ? 'upstream_http' : 'invalid_response',
         `Unexpected identity service response HTTP ${response.status}.`,
         { upstreamStatus: response.status },
       );
@@ -369,6 +356,9 @@ export class AmrIdentityClient {
       }
     }
     if (rawBody.active !== true) {
+      if (rawBody.authUserId !== undefined && rawBody.authUserId !== authUserId) {
+        throw this.unavailable('invalid_response', 'Unexpected identity subject.', {});
+      }
       return {
         kind: 'inactive',
         status: typeof rawBody.status === 'string' ? rawBody.status : 'inactive',
@@ -382,10 +372,14 @@ export class AmrIdentityClient {
       });
     }
 
+    if (rawBody.authUserId !== authUserId || (options.externalWorkspaceId && ws.workspaceId !== options.externalWorkspaceId)) {
+      if (options.strictGame) return { kind: 'inactive', status: 'inactive' };
+      throw this.unavailable('invalid_response', 'Unexpected identity context.', {});
+    }
     const data: AmrIdentityLookupResponse = {
       active: true,
       status: String(rawBody.status ?? 'active'),
-      authUserId: String(rawBody.authUserId ?? authUserId),
+      authUserId,
       appUserId: String(rawBody.appUserId ?? ''),
       email: typeof rawBody.email === 'string' ? rawBody.email : null,
       name: typeof rawBody.name === 'string' ? rawBody.name : null,
@@ -395,10 +389,6 @@ export class AmrIdentityClient {
         ? (rawBody.workspaces as AmrWorkspaceDirectoryEntry[])
         : undefined,
     };
-
-    if (this.cache && !options.strictGame) {
-      await this.cache.set(cacheKey, JSON.stringify(data), this.cacheTtlSec);
-    }
 
     return { kind: 'ok', data };
   }
@@ -469,10 +459,7 @@ export class AmrIdentityClient {
     return { membership, identity: lookup.data };
   }
 
-  /**
-   * Verifies a locally authenticated AuthContext against AMR live account status & workspace membership
-   * (using the 60s cache keyed by authUserId + externalWorkspaceId) and recalculates scopes on every call.
-   */
+  /** Check live membership and recalculate scopes for every caller, including on cache hits. */
   async verifyAndEnrichAuthContext(
     store: AuthStore,
     localAuth: AuthContext,
@@ -761,6 +748,7 @@ export class AmrIdentityClient {
     try {
       response = await this.fetcher(url, {
         method: 'GET',
+        ...(this.rejectReadRedirects && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.internalToken,
           Accept: 'application/json',

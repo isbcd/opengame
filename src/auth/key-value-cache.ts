@@ -1,7 +1,8 @@
 export interface AuthKeyValueCache {
   get(key: string): Promise<string | null>;
-  set(key: string, value: string, ttlSec: number): Promise<void>;
-  del(key: string): Promise<void>;
+  /** Deadline-aware mutations must check the absolute Unix time at execution, including after reconnects. */
+  set(key: string, value: string, ttlSec: number, deadlineMs?: number): Promise<void>;
+  del(key: string, deadlineMs?: number): Promise<void>;
   /** Delete the whole set atomically only if every live key has the expected value. */
   consumeMatching?(keys: string[], expected: string): Promise<boolean>;
   /** Atomically read and delete a key (e.g. Redis GETDEL) for single-use tokens. */
@@ -21,11 +22,13 @@ export class InMemoryAuthCache implements AuthKeyValueCache {
     return entry.value;
   }
 
-  async set(key: string, value: string, ttlSec: number): Promise<void> {
+  async set(key: string, value: string, ttlSec: number, deadlineMs?: number): Promise<void> {
+    if (deadlineMs !== undefined && Date.now() >= deadlineMs) return;
     this.store.set(key, { value, expiresAt: Date.now() + Math.max(1, ttlSec) * 1000 });
   }
 
-  async del(key: string): Promise<void> {
+  async del(key: string, deadlineMs?: number): Promise<void> {
+    if (deadlineMs !== undefined && Date.now() >= deadlineMs) return;
     this.store.delete(key);
   }
 
@@ -50,6 +53,15 @@ export class InMemoryAuthCache implements AuthKeyValueCache {
   }
 }
 
+// A queued command can outlive its caller. Check the deadline atomically with the mutation.
+const MUTATE_BEFORE_DEADLINE = `
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+if now >= tonumber(ARGV[1]) then return 0 end
+if #ARGV == 1 then return redis.call('DEL', KEYS[1]) end
+return redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+`;
+
 export function createRedisAuthCache(redis: {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, mode: 'EX', duration: number): Promise<unknown>;
@@ -58,15 +70,22 @@ export function createRedisAuthCache(redis: {
   eval?(script: string, numkeys: number, ...args: string[]): Promise<unknown>;
 }): AuthKeyValueCache {
   const evaluate = redis.eval?.bind(redis);
+  async function mutateBeforeDeadline(key: string, deadlineMs: number, ...args: string[]) {
+    if (!redis.eval) throw new Error('Deadline-aware cache mutations require Redis scripting.');
+    await redis.eval(MUTATE_BEFORE_DEADLINE, 1, key, String(deadlineMs), ...args);
+  }
   return {
     async get(key: string) {
       return redis.get(key);
     },
-    async set(key: string, value: string, ttlSec: number) {
-      await redis.set(key, value, 'EX', Math.max(1, Math.floor(ttlSec)));
+    async set(key: string, value: string, ttlSec: number, deadlineMs?: number) {
+      const ttl = Math.max(1, Math.floor(ttlSec));
+      if (deadlineMs === undefined) await redis.set(key, value, 'EX', ttl);
+      else await mutateBeforeDeadline(key, deadlineMs, value, String(ttl));
     },
-    async del(key: string) {
-      await redis.del(key);
+    async del(key: string, deadlineMs?: number) {
+      if (deadlineMs === undefined) await redis.del(key);
+      else await mutateBeforeDeadline(key, deadlineMs);
     },
     async consumeMatching(keys, expected) {
       if (!redis.eval || !keys.length) return false;
@@ -88,5 +107,21 @@ export function createRedisAuthCache(redis: {
       );
       return typeof res === 'string' ? res : null;
     })),
+  };
+}
+
+// Redis errors can carry command arguments, including the entire serialized identity.
+export function protectIdentityCache(cache: AuthKeyValueCache): AuthKeyValueCache {
+  async function run<T>(command: () => Promise<T>): Promise<T> {
+    try {
+      return await command();
+    } catch {
+      throw new Error('Identity cache unavailable.');
+    }
+  }
+  return {
+    get: (...args) => run(() => cache.get(...args)),
+    set: (...args) => run(() => cache.set(...args)),
+    del: (...args) => run(() => cache.del(...args)),
   };
 }
