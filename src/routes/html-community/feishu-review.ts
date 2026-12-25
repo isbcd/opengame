@@ -46,15 +46,26 @@ function callbackTime(timestamp: string): number | null {
 
 function timestampFormat(value: string) {
   if (!value) return 'empty';
+  if (/^\d{10}$/.test(value)) return 'digits_10';
   if (/^\d{13}$/.test(value)) return 'digits_13';
   if (/^\d{16}$/.test(value)) return 'digits_16';
   if (/^\d{19}$/.test(value)) return 'digits_19';
-  if (/^[A-Za-z]+, \d{1,2}-[A-Za-z]+-\d{2,4} /.test(value)) return 'rfc850_like';
+  if (/^[A-Za-z]+, \d{1,2}-[A-Za-z]+-\d{2,4} /.test(value)) {
+    return callbackTime(value) === null ? 'rfc850_like' : 'rfc850_cst';
+  }
   if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return 'iso8601_like';
   if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? [+-]\d{4} \S+/.test(value)) {
     return value.includes(' m=+') ? 'datetime_offset_monotonic' : 'datetime_offset';
   }
   if (/^[A-Za-z]+, \d{1,2} [A-Za-z]+ \d{4} /.test(value)) return 'rfc1123_like';
+  return 'other';
+}
+
+function signatureFormat(value: string) {
+  if (!value) return 'empty';
+  if (/^[a-f\d]{40}$/i.test(value)) return 'hex_40';
+  if (/^[a-f\d]{64}$/i.test(value)) return 'hex_64';
+  if (value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value)) return 'base64_like';
   return 'other';
 }
 
@@ -98,17 +109,43 @@ export function createFeishuReviewRoutes(config: ReviewConfig, apply: Apply, log
   const app = new Hono();
   const settings = reviewSettings(config);
   if (!settings) return app;
+  const warn = (reason: 'reviewer' | 'expired' | 'processed' | 'invalid' | 'replay' | 'processing_error') =>
+    logger.warn('html_review_callback_rejected', { reason });
+  // Observe the final result even when the response deadline wins the race.
+  const applyWithDiagnostics: Apply = async input => {
+    try {
+      const status = await apply(input);
+      if (status === 'expired' || status === 'processed' || status === 'invalid' || status === 'replay') warn(status);
+      return status;
+    } catch (error) {
+      warn('processing_error');
+      throw error;
+    }
+  };
   app.post('/feishu', bodyLimit({ maxSize: 64 * 1024 }), async c => {
+    let body: Buffer;
     const reject = (reason: Rejection, fields?: string[]) => {
-      const details = reason === 'bad_timestamp'
-        ? { timestampFormat: timestampFormat(c.req.header('X-Lark-Request-Timestamp') ?? '') }
-        : fields?.length ? { fields } : {};
-      logger.warn('html_review_callback_rejected', { reason, ...details });
+      const timestamp = c.req.header('X-Lark-Request-Timestamp') ?? '';
+      if (reason === 'bad_signature') {
+        // Legacy card signatures are diagnostic only. They never authorize a callback.
+        const signature = c.req.header('X-Lark-Signature') ?? '';
+        const nonce = c.req.header('X-Lark-Request-Nonce') ?? '';
+        const legacy = createHash('sha1').update(timestamp).update(nonce).update(settings.token).update(body).digest('hex');
+        logger.warn('html_review_callback_rejected', {
+          reason, timestampFormat: timestampFormat(timestamp), signatureFormat: signatureFormat(signature),
+          legacySignatureMatched: equal(signature, legacy),
+        });
+      } else if (reason === 'bad_timestamp' || reason === 'expired_timestamp') {
+        logger.warn('html_review_callback_rejected', { reason, timestampFormat: timestampFormat(timestamp) });
+      } else {
+        logger.warn('html_review_callback_rejected', fields?.length ? { reason, fields } : { reason });
+      }
       return c.body(null, 403);
     };
     let request: ReturnType<typeof decode>;
     try {
-      request = decode(c.req.raw.headers, Buffer.from(await c.req.arrayBuffer()), settings.encryptKey);
+      body = Buffer.from(await c.req.arrayBuffer());
+      request = decode(c.req.raw.headers, body, settings.encryptKey);
     } catch {
       return reject('bad_envelope');
     }
@@ -138,11 +175,12 @@ export function createFeishuReviewRoutes(config: ReviewConfig, apply: Apply, log
     if (event.context.open_chat_id !== settings.chatId) return reject('chat');
     const actorId = event.operator.open_id;
     if (!settings.reviewers.has(actorId)) {
+      warn('reviewer');
       return c.json({ toast: { type: 'error', content: '你没有审核权限' } });
     }
     let timer: NodeJS.Timeout | undefined;
     try {
-      const action = apply({
+      const action = applyWithDiagnostics({
         ...event.action.value, actorId, messageId: event.context.open_message_id,
         eventId: header.event_id, nonce: request.nonce,
       });
