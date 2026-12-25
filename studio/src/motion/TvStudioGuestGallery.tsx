@@ -82,10 +82,10 @@ export function TvStudioGuestGallery({ returnTo }: { returnTo: string }) {
         kind: 'workflow',
         title: copy ? t(copy.title) : tpl.name,
         description: copy ? t(copy.description) : tpl.description,
-        categoryLabel: t(copy?.category ?? 'Workflow'),
+        categoryLabel: t(copy?.category ?? 'Workflow', undefined, 'tv studio'),
         aspectRatio: ratio,
         metaLabel: t('{count} nodes', { count: nodeCount }),
-        tags: (copy ? copy.tags.map((tag) => t(tag)) : tpl.tags).slice(0, 3),
+        tags: (copy ? copy.tags.map((tag) => t(tag, undefined, 'tv studio')) : tpl.tags).slice(0, 3),
         coverUrl: toPublic(cover),
         returnPath: tvHostPath(`/featured?template=${encodeURIComponent(tpl.id)}`),
       };
@@ -208,8 +208,8 @@ export function TvStudioGuestGallery({ returnTo }: { returnTo: string }) {
                 <p className="om-muted om-tv-guest-desc">{card.description}</p>
                 <div className="om-tv-guest-footer">
                   <div className="om-tv-guest-tags">
-                    {card.tags.map((tag) => (
-                      <span key={tag} className="om-badge">{tag}</span>
+                    {card.tags.map((tag, index) => (
+                      <span key={`${card.id}-tag-${index}`} className="om-badge">{tag}</span>
                     ))}
                   </div>
                   <Button
