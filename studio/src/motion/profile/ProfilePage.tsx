@@ -20,7 +20,7 @@ import { CATEGORY_VISUAL_META, CreatorAvatar } from '../html-community/htmlCommu
 import '../html-community/htmlCommunity.css';
 import './profile.css';
 import { ProfileHeader, type ProfileFieldPatch } from './ProfileHeader';
-import { formatShareShellLabel, ProfilePublicationList, type PublicationLinkFilter } from './ProfilePublicationList';
+import { formatShareShellLabel, isLiveCloudPublication, ProfilePublicationList, type PublicationLinkFilter } from './ProfilePublicationList';
 
 export type ProfileTabId = 'links' | 'saved' | 'following';
 
@@ -245,7 +245,7 @@ export function ProfilePage({
   const filteredPublications = useMemo(() => {
     const list = data?.publications ?? [];
     if (linkFilter === 'all') return list;
-    if (linkFilter === 'cloud') return list.filter(p => p.deploymentMode === 'cloud' && p.webPublish?.status !== 'stopped');
+    if (linkFilter === 'cloud') return list.filter(isLiveCloudPublication);
     if (linkFilter === 'pending') return list.filter(p => p.moderationStatus === 'pending');
     if (linkFilter === 'approved') return list.filter(p => p.moderationStatus === 'approved' || p.moderationStatus === 'featured');
     if (linkFilter === 'local') return list.filter(p => p.deploymentMode === 'local_preview');

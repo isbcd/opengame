@@ -1,3 +1,4 @@
+import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import qrcode from 'qrcode-generator';
@@ -14,6 +15,10 @@ import { buildShareOnXUrl } from '../html-community/htmlDropIngestion';
 import type { ProfileTabId } from './ProfilePage';
 
 export type PublicationLinkFilter = 'all' | 'cloud' | 'pending' | 'approved' | 'local';
+
+export function isLiveCloudPublication(item: HtmlCommunityItem): boolean {
+  return item.deploymentMode === 'cloud' && item.webPublish?.status !== 'stopped' && item.moderationStatus !== 'taken_down';
+}
 
 type PublicationCardActions = {
   onOpenDetail: (itemId: string) => void;
@@ -33,6 +38,7 @@ const MODERATION_META = {
   featured: { tone: 'success', icon: 'sparkling-fill', label: 'Featured in Community' },
   approved: { tone: 'success', icon: 'sparkling-fill', label: 'In Community' },
   pending: { tone: 'warning', icon: 'time-fill', label: 'Pending review' },
+  taken_down: { tone: 'danger', icon: 'alert-fill', label: 'Taken down' },
   rejected: { tone: 'danger', icon: 'alert-fill', label: 'Not approved' },
 } as const;
 
@@ -44,7 +50,7 @@ export function formatShareShellLabel(enabled: boolean, t: (key: string) => stri
 }
 
 function moderationMeta(status: HtmlCommunityItem['moderationStatus']) {
-  if (status === 'featured' || status === 'approved' || status === 'pending' || status === 'rejected') {
+  if (status === 'featured' || status === 'approved' || status === 'pending' || status === 'rejected' || status === 'taken_down') {
     return MODERATION_META[status];
   }
   return { tone: 'neutral', icon: 'link', label: 'Link only' } as const;
@@ -99,6 +105,7 @@ function PublicationStage({ item, fullShareUrl, t }: { item: HtmlCommunityItem; 
   const previewIsLocal = isLocalHtmlPreviewUrl(item.previewUrl);
   const catMeta = CATEGORY_VISUAL_META[item.category];
   const mod = moderationMeta(item.moderationStatus);
+  const takenDown = item.moderationStatus === 'taken_down';
 
   useEffect(() => {
     setCoverFailed(false);
@@ -133,10 +140,12 @@ function PublicationStage({ item, fullShareUrl, t }: { item: HtmlCommunityItem; 
       )}
 
       <div className="om-profile-card-stage-badges">
-        <span className="om-html-status-pill" data-tone={item.deploymentMode === 'cloud' ? 'success' : 'neutral'}>
-          <RemixIcon name={item.deploymentMode === 'cloud' ? 'global-fill' : 'computer-fill'} size={11} />
-          <span>{item.deploymentMode === 'cloud' ? t('Cloud Link') : t('Local Preview')}</span>
-        </span>
+        {!takenDown && (
+          <span className="om-html-status-pill" data-tone={item.deploymentMode === 'cloud' ? 'success' : 'neutral'}>
+            <RemixIcon name={item.deploymentMode === 'cloud' ? 'global-fill' : 'computer-fill'} size={11} />
+            <span>{item.deploymentMode === 'cloud' ? t('Cloud Link') : t('Local Preview')}</span>
+          </span>
+        )}
         {item.webPublish?.version && (
           <span className="om-html-status-pill" data-tone="neutral"><span>v{item.webPublish.version}</span></span>
         )}
@@ -146,10 +155,12 @@ function PublicationStage({ item, fullShareUrl, t }: { item: HtmlCommunityItem; 
         </span>
       </div>
 
-      <span className="om-profile-card-open-cue">
-        <RemixIcon name="external-link-line" size={13} />
-        <span>{t('Open')}</span>
-      </span>
+      {!takenDown && (
+        <span className="om-profile-card-open-cue">
+          <RemixIcon name="external-link-line" size={13} />
+          <span>{t('Open')}</span>
+        </span>
+      )}
     </div>
   );
 }
@@ -178,8 +189,10 @@ function ProfileItemCard({
   isBusy: boolean;
   copiedId: string | null;
 }) {
+  const [confirmPublic, setConfirmPublic] = useState(false);
   const isOwned = mode === 'owned';
-  const fullShareUrl = isOwned ? resolveFullShareUrl(item) : '';
+  const takenDown = item.moderationStatus === 'taken_down';
+  const fullShareUrl = isOwned && !takenDown ? resolveFullShareUrl(item) : '';
   const qrUrl = isOwned && /^https?:\/\//i.test(fullShareUrl) ? buildQrDataUrl(fullShareUrl) : null;
   const catMeta = CATEGORY_VISUAL_META[item.category];
   const relDate = isOwned ? formatRelativeTime(item.updatedAt, locale) : '';
@@ -218,7 +231,7 @@ function ProfileItemCard({
         {isOwned && item.moderationReason && (
           <span className="text-xs text-text-muted">{t('Review note: {reason}', { reason: item.moderationReason })}</span>
         )}
-        {isOwned && (
+        {isOwned && !takenDown && (
           <div className="om-profile-link-url-row">
             <span className="om-profile-link-icon"><RemixIcon name="link" size={12} /></span>
             <span className="om-profile-link-url" title={fullShareUrl}>{fullShareUrl}</span>
@@ -231,7 +244,9 @@ function ProfileItemCard({
 
   return (
     <article className="om-profile-link-card">
-      {isOwned && fullShareUrl ? (
+      {takenDown ? (
+        <div className="om-profile-card-main">{stageAndBody}</div>
+      ) : isOwned && fullShareUrl ? (
         <a href={fullShareUrl} target="_blank" rel="noopener noreferrer" className="om-profile-card-main" aria-label={`${t('Open')} ${item.title}`}>
           {stageAndBody}
         </a>
@@ -259,7 +274,7 @@ function ProfileItemCard({
           </span>
         </div>
 
-        <div className="om-profile-card-footer-group">
+        {!takenDown && <div className="om-profile-card-footer-group">
           {isOwned ? (
             <>
               <Button
@@ -332,7 +347,10 @@ function ProfileItemCard({
                   </MenuItem>
                 )}
                 {canSubmit && (
-                  <MenuItem icon={<RemixIcon name="sparkling-line" size={14} />} disabled={isBusy} onClick={() => onSubmitCommunity(item)}>
+                  <MenuItem icon={<RemixIcon name="sparkling-line" size={14} />} disabled={isBusy} onClick={() => {
+                    if (item.visibility === 'public') onSubmitCommunity(item);
+                    else setConfirmPublic(true);
+                  }}>
                     {t('Submit to Community')}
                   </MenuItem>
                 )}
@@ -363,7 +381,23 @@ function ProfileItemCard({
               </>
             )}
           </Menu>
-        </div>
+        </div>}
+        {confirmPublic && isOwned && canSubmit && (
+          <Dialog.Root open onOpenChange={setConfirmPublic}>
+            <Dialog.Portal>
+              <Dialog.Backdrop className="om-design-dialog-backdrop" />
+              <Dialog.Popup className="om-profile-qr-dialog">
+                <Dialog.Title className="m-0 text-sm font-bold text-text-0">{t('Make public and submit')}</Dialog.Title>
+                <Dialog.Description className="m-0 break-words text-sm text-text-muted">{item.title}</Dialog.Description>
+                <Button type="button" variant="plain" onClick={() => setConfirmPublic(false)}>{t('Cancel')}</Button>
+                <Button type="button" variant="primary" disabled={isBusy} onClick={() => {
+                  setConfirmPublic(false);
+                  onSubmitCommunity(item);
+                }}>{t('Make public and submit')}</Button>
+              </Dialog.Popup>
+            </Dialog.Portal>
+          </Dialog.Root>
+        )}
       </div>
     </article>
   );
