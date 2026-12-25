@@ -52,6 +52,19 @@ export function reportLibraryShown(context: Pick<ListContext, 'libraryViewId'> =
 }
 /** The denominator for a card's click-through rate. The caller decides when a card was really seen and reports it once per result set. */
 export function reportCardShown(template: Template, position: number, context: ListContext, placement: Extract<Placement, 'catalog' | 'black_friday'> = 'catalog') {
+  const tid = templateId(template).template_id;
+  if (tid) {
+    trackV2ElementViewed(
+      {
+        page: 'explore',
+        area: 'template_library',
+        element: 'card',
+        template_id: tid,
+        ...(position >= 1 ? { position } : {}),
+      },
+      motion,
+    );
+  }
   send('surface_view', { ...studio, area: 'template_card', element: 'card', ...templateId(template), ...resource(template), placement, position, ...list(context) });
 }
 /** A gallery card or a related-template thumbnail was opened. */
@@ -84,6 +97,19 @@ export function reportRelatedShown(source: Template, count: number, view: Detail
   send('surface_view', { ...studio, area: 'template_related', element: 'related', ...templateId(source), result_count: count, ...detail(view) });
 }
 export function reportRelatedCardShown(template: Template, position: number, source: Template, view: DetailView | undefined) {
+  const tid = templateId(template).template_id;
+  if (tid) {
+    trackV2ElementViewed(
+      {
+        page: 'template_detail',
+        area: 'template_library',
+        element: 'card',
+        template_id: tid,
+        ...(position >= 1 ? { position } : {}),
+      },
+      motion,
+    );
+  }
   send('surface_view', { ...studio, area: 'template_card', element: 'card', placement: 'related', position,
     ...templateId(template), ...resource(template), ...slugField('source_template_id', source.id), ...detail(view) });
 }
