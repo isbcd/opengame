@@ -264,7 +264,7 @@ it.each(settingsSections)('restores a copied %s page on a fresh mount', async se
       expect(container.querySelector('#mcp-title')?.textContent).toContain('Claude Code');
       expect(container.querySelector('[role=tab][data-state=active]') || container.querySelector('a[download]')).toBeTruthy();
       expect(container.querySelector('a[download]')?.getAttribute('href')).toBe('/connect/config?host=claude');
-    } else if (section === 'brand-kit') expect(document.querySelector('.om-gallery-collection-tabs [aria-current=page]')?.textContent).toContain('Official collection');
+    } else if (section === 'brand-kit') expect(document.querySelector('.om-brand-collection-switch [aria-current=page]')?.textContent).toContain('Official collection');
     else expect(container.querySelector('.om-settings-sections [aria-current=page]')?.textContent).toBeTruthy();
     expect(location.hash).toContain('t=12');
   }
@@ -272,7 +272,7 @@ it.each(settingsSections)('restores a copied %s page on a fresh mount', async se
 
 it('keeps the Brand Kit collection in browser history and copied URLs', async () => {
   history.replaceState(null, '', firstUrl.replace('#', '&page=brand-kit#'));
-  const activeTab = () => document.querySelector('.om-gallery-collection-tabs [aria-current=page]')?.textContent;
+  const activeTab = () => document.querySelector('.om-brand-collection-switch [aria-current=page]')?.textContent;
   await mount();
   expect(activeTab()).toBe('Official collection');
   await click('My brand kits');

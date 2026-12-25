@@ -6,6 +6,8 @@ import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from './swrCache';
 import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
@@ -505,6 +507,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       // Ignore history API restrictions in embedded frames.
     }
   }, [guestMode, onInvalidProject, page.explore, page.motion, page.settings, page.assets, page.studio]);
+  const [opening, setOpening] = useState<{ draft: AuthPendingDraft; epoch: number } | null>(null);
+  useEffect(() => subscribePrivateStorageInvalidation(() => setOpening(null)), []);
+  useEffect(() => {
+    if (opening && !matchesAuthReturnPath(opening.draft.returnTo)) setOpening(null);
+  }, [opening, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
     const draftOnly = isHomeBriefDraftAction(intent.action);
@@ -520,19 +527,36 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       autoResume: !draftOnly,
     });
     if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
-      // Home Send only saves the draft when the user actually starts sign-in.
-      // Returning from the login page must not start a billable generation.
-      if (!draftOnly) persistDraft();
+      // Home Send saves text only when sign-in starts. Opening clicks stay in this dialog.
+      const manual = hostedPopupApi && (intent.action === 'open_editor' || intent.action === 'use_template');
+      const offerOpening = async () => {
+        if (!matchesAuthReturnPath(returnTo)) return;
+        const epoch = getPrivateStorageEpoch();
+        const parent = new URL(returnTo, location.origin);
+        // Close the inert preview without changing the original page, including its trailing slash.
+        if (parent.searchParams.has('template')) {
+          parent.searchParams.delete('template');
+          await navigateWorkspaceHistory(parent, true);
+        }
+        const target = parent.pathname + parent.search + parent.hash;
+        if (!isCurrentPrivateStorageEpoch(epoch) || !matchesAuthReturnPath(target)) return;
+        setOpening({ epoch, draft: {
+          action: intent.action, templateId: intent.templateId, returnTo: target,
+          idempotencyKey: intent.idempotencyKey ?? crypto.randomUUID(), savedAt: Date.now(),
+        } });
+      };
+      if (!draftOnly && !manual) persistDraft();
       openEntitlementModal({
-        mode: 'guest',
-        hookId,
-        returnTo,
+        mode: 'guest', hookId, returnTo,
+        ...(intent.entryId ? { entryId: intent.entryId } : {}),
+        ...(intent.signInClickTracked ? { signInClickTracked: true } : {}),
         ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
+        ...(manual ? { onOfferContinue: offerOpening } : {}),
       });
       return;
     }
     persistDraft();
-    const loginUrl = buildLoginUrl(returnTo, reportSignInClick(hookId, 'entitlement_gate'));
+    const loginUrl = buildLoginUrl(returnTo, intent.signInClickTracked && intent.entryId ? { hookId, entryId: intent.entryId } : reportSignInClick(hookId, 'entitlement_gate'));
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl, returnTo });
     } else {
@@ -1179,7 +1203,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navStandaloneMcp = navPage.settings === 'mcp' && !navPage.mcpInSettings;
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
-  const helpInDrawer = narrow && navSuperAgentActive && (!navPage.superAgentMode || Boolean(navPage.superAgentChat));
+  const helpInSidebar = navPage.workflowApps || (narrow && navSuperAgentActive && (!navPage.superAgentMode || Boolean(navPage.superAgentChat)));
   const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
   const navEditorRoute = !navStandaloneMcp && !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
@@ -1229,16 +1253,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const desktopShell = !hostChrome && !narrow;
   const isMediaToolPage = !navSettings && !navPage.designScene && !navPage.specialty && !navPage.cinemaLanding
     && (Boolean(navPage.soundTab) || Boolean(navPage.studio?.scene.modality));
-  const isExploreBrowseTemplateLibrary = navTemplatesPage
-    && !navPage.motion
-    && !navPage.superAgent
-    && !navPage.specialty
-    && !navPage.designScene
-    && !navPage.cinemaLanding
-    && !navPage.scenario
-    && !navPage.scenarioHub
-    && !navPage.assets
-    && !navSettings;
+  const isExploreBrowseTemplateLibrary = navTemplatesPage && !(
+    navPage.motion || navPage.superAgent || navPage.specialty || navPage.designScene
+    || navPage.cinemaLanding || navPage.scenario || navPage.scenarioHub || navPage.workflowApps
+    || navPage.assets || navSettings
+  );
   const isBrowseFullWidth = !navPage.workspaceRail && (isExploreBrowseTemplateLibrary
     || (!navTemplatesPage
       && ((navPage.explore && !navSettings)
@@ -1363,6 +1382,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
+  const sidebarProps = {
+    ...appNavProps, searchNavigation: sidebarSearchNavigation,
+    showHelp: !editorRoute && helpInSidebar, onPricingCheckout: markPricingCheckout,
+  };
+
   const magi2Suppressed = hostChrome || presentation.embedded || isMagi2ModalRouteSuppressed(page);
   const magi2SeenParam = typeof location !== 'undefined' && /[?&]od_bf_seen=/.test(location.search);
   const [magi2Activated, setMagi2Activated] = useState(!magi2Suppressed || magi2SeenParam);
@@ -1376,7 +1400,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
-      stayOnPage={() => Boolean(editorActive || page.motion || page.shortDrama || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
+      stayOnPage={() => Boolean(editorActive || page.motion || page.shortDrama || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || page.workflowApps || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
       onPromptSettled={setOneTapSettled}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
@@ -1413,12 +1437,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               inert={!appSidebarOpen || undefined}
             >
               <AppSidebar
-                {...appNavProps}
-                searchNavigation={sidebarSearchNavigation}
+                {...sidebarProps}
                 workspaceOnly
                 showFooterAccount={editorRoute}
                 visible={appSidebarOpen}
-                onPricingCheckout={markPricingCheckout}
                 onCollapse={() => updateAppSidebarOpen(false)}
                 loginBonus={cloudWeb && !hostChrome && !presentation.embedded && !narrow && appSidebarOpen ? <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} /> : undefined}
               />
@@ -1434,11 +1456,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                   onKeyDown={event => event.stopPropagation()}
                 >
                   <AppSidebar
-                    {...appNavProps}
-                    searchNavigation={sidebarSearchNavigation}
+                    {...sidebarProps}
                     inDrawer
-                    showHelp={!editorRoute && helpInDrawer}
-                    onPricingCheckout={markPricingCheckout}
                     onCollapse={() => setAppSidebarDrawerOpen(false)}
                     onAfterNavigate={() => setAppSidebarDrawerOpen(false)}
                   />
@@ -1450,6 +1469,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             {cloudWeb && <AuthRecoveryNotice
               signedIn={!guestMode && Boolean(workspace.status)}
               onRetry={workspace.retryConnection}
+              opening={opening && (opening.draft.action !== 'open_editor' || workspace.catalogLoaded) ? opening : null}
+              onDismissOpening={() => setOpening(null)}
               onResumePendingDraft={resumePendingDraft}
             />}
             <div className="om-app-stage-body">
@@ -1469,7 +1490,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 />
               )}
               <div className="motion-workspace">
-                {cloudWeb && !hostChrome && !presentation.embedded && (!dockWorkspaceRail || !appSidebarOpen || narrow) && <div className="om-app-floating-login-bonus">
+                {cloudWeb && !hostChrome && !presentation.embedded && !navPage.workflowApps && (!dockWorkspaceRail || !appSidebarOpen || narrow) && <div className="om-app-floating-login-bonus">
                   <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
                 </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
@@ -1577,7 +1598,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
-    {!editorRoute && !hostChrome && !helpInDrawer && <HelpMenu />}
+    {!editorRoute && !hostChrome && !helpInSidebar && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}
     <MonetizationGateModal />
     {magi2Activated && (

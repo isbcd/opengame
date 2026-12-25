@@ -64,7 +64,7 @@ import { GameLeaderboards } from '../motion/game/GameLeaderboards';
 import { isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
 import { readRemixSpec, requestRemixPanelOpen } from '../motion/game/gameSkins';
 import { GameSkinStrip } from './GameRemixPanel';
-import { GameMasonry, interleavePortrait } from '../motion/game/GameMasonry';
+import { GameMasonry, orderGameGalleryDefault } from '../motion/game/GameMasonry';
 import {
   communityGames, coverUrl, formatPlays, gameApi, genreCovers, genreFigures,
   genreLabels, isMarketGame, isTopEarningGame, loadBundledGames,
@@ -1801,7 +1801,7 @@ export function ModeResourceShowcase({
           ? [...result.matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
           : needle
             ? [...result.matches]
-            : interleavePortrait(result.matches);
+            : orderGameGalleryDefault(result.matches, locale);
     return {
       matches: matched,
       fallbackKind: result.fallbackKind,
