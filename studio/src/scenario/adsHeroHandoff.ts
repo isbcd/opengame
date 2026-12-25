@@ -23,6 +23,10 @@ export type AdsHeroHandoffInput = {
   activeStyleId: string;
   activeStyleLabel: string;
   activeStyleSub: string;
+  isQuickHero?: boolean;
+  signupGrantImageModels?: readonly string[];
+  preferStarterGrantModels?: boolean;
+  agentSelection?: SuperAgentHandoffPayload['agentSelection'];
   t: (key: string, params?: Record<string, string | number>) => string;
 };
 
@@ -43,6 +47,10 @@ export function buildAdsHeroHandoffPayload({
   activeStyleId,
   activeStyleLabel,
   activeStyleSub,
+  isQuickHero = false,
+  signupGrantImageModels = [],
+  preferStarterGrantModels = false,
+  agentSelection,
   t,
 }: AdsHeroHandoffInput): SuperAgentHandoffPayload {
   const extraAttachments: SuperAgentResourceAttachment[] = [];
@@ -90,8 +98,16 @@ export function buildAdsHeroHandoffPayload({
     ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
     : '';
   const adsGuidanceLines = [
-    '[Marketing Studio Quick-Start Directives]',
+    isQuickHero
+      ? '[Marketing Studio Fast-Start Directives (Phase 1 · Hero Visual)]'
+      : '[Marketing Studio Quick-Start Directives]',
     `- Distribution channel pack: ${activeChannelLabel} (${activeChannelSub}; primary aspect: ${channelAspect}).`,
+    isQuickHero
+      ? '- Fast-Start scope & budget: Generate ONE publication-ready hero visual poster (image) plus a concise headline and 3 selling-point bullets within 60–90 seconds (aim for <= 8 tool calls). Do NOT build landing pages, multi-scene videos, or ZIP bundles in this turn. Once delivered, the user can expand this hero visual into a full 6-piece kit with one click.'
+      : null,
+    isQuickHero && preferStarterGrantModels && signupGrantImageModels.length > 0
+      ? `- Free starter credit image model preference: This user relies on the free signup credit. Prefer one of the signup-grant eligible image models (${signupGrantImageModels.join(', ')}) with its allowed default quality/size for the hero visual poster; do NOT invoke paid flagship image or video models unless the user upgrades.`
+      : null,
     styleRefTitle
       ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
       : activeStyleId === 'auto'
@@ -144,6 +160,7 @@ export function buildAdsHeroHandoffPayload({
     title: chatTitle,
     sourceStudio: 'ads',
     interactionTrack: 'direct',
-    requestId: `ads-hub-${requestToken}`,
+    requestId: isQuickHero ? `ads-hub-quick-${requestToken}` : `ads-hub-${requestToken}`,
+    ...(agentSelection ? { agentSelection } : {}),
   };
 }

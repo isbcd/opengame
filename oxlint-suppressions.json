@@ -10578,9 +10578,6 @@
   "studio/src/scenario/adsStudioSeed.ts": {
     "od/no-raw-storage": {
       "count": 7
-    },
-    "od/no-swallowed-catch": {
-      "count": 3
     }
   },
   "studio/src/scenario/curatedAdTemplates.ts": {
