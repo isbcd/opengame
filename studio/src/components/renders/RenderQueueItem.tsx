@@ -6,7 +6,6 @@ import { RenderQueueInfo } from "./RenderQueueInfo";
 import { RenderPreview } from "./RenderPreview";
 import { RenderArchiveStatus } from "./RenderArchiveStatus";
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { Tooltip } from "../ui/Tooltip";
 import { ErrorNotice } from "../ui/ErrorNotice";
 import type { RenderJob } from "./useRenderQueue";
@@ -425,7 +424,8 @@ export const RenderQueueItem = memo(function RenderQueueItem({
             <>
               {isComplete && (
                 <Tooltip label={t(canAccessFile ? 'Download' : checkingFile ? 'Checking file…' : 'Recheck the file before downloading')}>
-                  <IconButton
+                  <Button
+                    variant="ghost"
                     size="xs" className="size-ctl-sm"
                     onClick={(event) => void handleDownload(event)}
                     disabled={!canAccessFile}
@@ -437,7 +437,8 @@ export const RenderQueueItem = memo(function RenderQueueItem({
                 </Tooltip>
               )}
               <Tooltip label={t("Delete")}>
-                <IconButton
+                <Button
+                  variant="ghost"
                   size="xs" className="size-ctl-sm"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -544,14 +545,14 @@ export const RenderQueueItem = memo(function RenderQueueItem({
               chrome.openAssets();
             }}>{t('AI cover / clips')}</Button>
           </div>
-          <IconButton size="sm" variant="plain" aria-label={t('Dismiss')} onClick={() => {
+          <Button size="sm" variant="plain" aria-label={t('Dismiss')} onClick={() => {
             trackV2ElementClicked(
               { page: 'studio', area: 'entitlement_gate', element: 'dismiss', hook_id: 'artifact_upgrade', entry_id: upsellEntryIdRef.current },
               { studio: 'motion' },
             );
             dismissExportUpsell();
             setUpsellDismissed(true);
-          }} icon={<RiCloseLine size={14} />} />
+          }}><RiCloseLine size={14} /></Button>
         </div>
       )}
       {isComplete && canAccessFile && (

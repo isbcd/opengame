@@ -1,4 +1,6 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
+import { InputNumber } from 'open-design-ui/input-number';
 import { Slider } from 'open-design-ui/slider';
 import { useEffect, useState } from 'react';
 import type { Modality, Model } from '../../../shared/gateway';
@@ -7,7 +9,15 @@ import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { ModelPickerRow, ModelPickerTierTag, ModelPickerUpgradeBar, resolutionLockedTier } from '../motion/ModelPickerMenu';
+import {
+  isResolutionParameterField,
+  ModelPickerRow,
+  ModelPickerTierTag,
+  ModelPickerUpgradeBar,
+  resolutionLockedTier,
+  resolutionUpgradePlanLabel,
+} from '../motion/ModelPickerMenu';
+import { requiredPlanForResolution } from '../motion/monetization/monetizationGateBus';
 import { useBlackFridayActive } from '../motion/campaignAttribution';
 import {
   applyModelParamChange,
@@ -154,7 +164,7 @@ export function ModelParameterPills({
         ? [{ value: undefined, label: t('Smart') }, ...visibleChoices.filter(choice => choice !== defaultChoice)]
         : visibleChoices;
       const selectedValue = currentVal === defaultChoice?.value ? undefined : currentVal;
-      const isResolutionField = field.standardKey === 'resolution' || field.key === 'resolution';
+      const isResolutionField = isResolutionParameterField(field);
       const lockedResChoices = isResolutionField && isLockedResolution
         ? choices.filter(o => o.value !== undefined && isLockedResolution(String(o.value)))
         : [];
@@ -162,7 +172,11 @@ export function ModelParameterPills({
         const lockedLabels = lockedResChoices
           .map(o => formatResolutionLabel(formatParamDisplayValue(field, o.value, t)))
           .join(' / ');
-        const firstLockedValue = String(lockedResChoices[0].value);
+        const targetPlan = requiredPlanForResolution(lockedLabels);
+        const targetPlanLabel = resolutionUpgradePlanLabel(targetPlan);
+        const firstLockedValue = String(
+          (lockedResChoices.find(o => requiredPlanForResolution(String(o.value)) === targetPlan) ?? lockedResChoices[0]).value,
+        );
         return (
           <div key={field.key} className="om-sa-mode-field">
             {renderHeader}
@@ -203,7 +217,7 @@ export function ModelParameterPills({
                 <ModelPickerUpgradeBar
                   copy={campaign
                     ? t('Year-End 60% off · Unlock {res}', { res: lockedLabels })
-                    : t('Upgrade to Pro to unlock {res}', { res: lockedLabels })}
+                    : t('Upgrade to {plan} to unlock {res}', { plan: targetPlanLabel, res: lockedLabels })}
                   onClick={() => onLockedResolutionClick(firstLockedValue, lockedLabels)}
                 />
               </div>
@@ -259,9 +273,10 @@ export function ModelParameterPills({
             })}
           </div>
           {field.allowCustom && (
-            <input
+            <Input
               type="text"
-              className="om-sa-mode-url-input"
+              className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+              inputClassName="om-sa-mode-url-input px-0"
               aria-label={`${t(field.label)} (${t('Custom value')})`}
               value={typeof rawOverride === 'string' && !visibleChoices.some(c => c.value === rawOverride) ? rawOverride : ''}
               placeholder={t('Custom value')}
@@ -319,24 +334,28 @@ export function ModelParameterPills({
                 />
               </div>
             )}
-            <input
-              type="number"
-              className={hasBounds ? 'om-sa-mode-url-input om-sa-param-number-input' : 'om-sa-mode-url-input'}
+            <InputNumber
+              controls={false}
+              size="small"
+              className={cn(
+                hasBounds ? 'om-sa-param-number-input' : 'min-w-0 flex-1',
+                '*:data-[slot=input-number-group]:h-auto *:data-[slot=input-number-group]:overflow-visible *:data-[slot=input-number-group]:rounded-none *:data-[slot=input-number-group]:border-0 *:data-[slot=input-number-group]:bg-transparent *:data-[slot=input-number-group]:px-0 *:data-[slot=input-number-group]:ring-0',
+              )}
+              inputClassName={hasBounds ? 'om-sa-mode-url-input om-sa-param-number-input' : 'om-sa-mode-url-input'}
               aria-label={t(field.label)}
               min={field.min}
               max={field.max}
               step={field.step ?? 1}
+              precision={field.step !== undefined && Number.isInteger(field.step) ? 0 : 4}
               placeholder={field.default !== undefined ? String(field.default) : t('Auto')}
-              value={typeof rawOverride === 'number' ? rawOverride : ''}
-              onChange={event => {
-                const raw = event.target.value;
-                if (raw === '') {
+              value={typeof rawOverride === 'number' ? rawOverride : null}
+              onValueChange={next => {
+                if (next === null) {
                   updateField(field, undefined);
                   return;
                 }
-                const parsed = Number(raw);
-                if (Number.isFinite(parsed)) {
-                  updateField(field, parsed);
+                if (Number.isFinite(next)) {
+                  updateField(field, next);
                 }
               }}
               onBlur={() => {
@@ -356,9 +375,10 @@ export function ModelParameterPills({
     return (
       <div key={field.key} className="om-sa-mode-field">
         {renderHeader}
-        <input
+        <Input
           type="text"
-          className="om-sa-mode-url-input"
+          className="h-auto w-full overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+          inputClassName="om-sa-mode-url-input px-0"
           aria-label={t(field.label)}
           placeholder={field.description ? t(field.description) : t(field.label)}
           value={typeof rawOverride === 'string' ? rawOverride : ''}

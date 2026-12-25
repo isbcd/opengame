@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useState } from 'react';
 import {
   AGENT_RUNTIMES_API,
@@ -428,17 +429,16 @@ export function AgentRuntimeSettings({
         </div>
 
         <div className="om-control-row om-runtime-generate-row">
-          <label className="om-field om-runtime-label-input">
-            <RiComputerLine size={15} />
-            <input
-              type="text"
-              maxLength={80}
-              value={machineLabel}
-              onChange={event => setMachineLabel(event.target.value)}
-              placeholder={t('Computer name (optional)')}
-              aria-label={t('Computer name')}
-            />
-          </label>
+          <Input
+            className="om-runtime-label-input"
+            prefix={<RiComputerLine size={15} className="text-text-muted" />}
+            type="text"
+            maxLength={80}
+            value={machineLabel}
+            onChange={event => setMachineLabel(event.target.value)}
+            placeholder={t('Computer name (optional)')}
+            aria-label={t('Computer name')}
+          />
           <Button size="sm"
             variant="ghost"
             className="om-button"
@@ -572,30 +572,26 @@ export function AgentRuntimeSettings({
             <div className="om-runtime-form-grid">
               <label className="om-label">
                 <span>{t('Server name')}</span>
-                <span className="om-field">
-                  <input
-                    type="text"
-                    required
-                    maxLength={80}
-                    value={svcName}
-                    onChange={event => setSvcName(event.target.value)}
-                    placeholder={t('e.g. Team Cloud Runner')}
-                    aria-label={t('Server name')}
-                  />
-                </span>
+                <Input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={svcName}
+                  onChange={event => setSvcName(event.target.value)}
+                  placeholder={t('e.g. Team Cloud Runner')}
+                  aria-label={t('Server name')}
+                />
               </label>
               <label className="om-label">
                 <span>{t('Server URL')}</span>
-                <span className="om-field">
-                  <input
-                    type="url"
-                    required
-                    value={svcEndpoint}
-                    onChange={event => setSvcEndpoint(event.target.value)}
-                    placeholder="https://agent.example.com"
-                    aria-label={t('Server URL')}
-                  />
-                </span>
+                <Input
+                  type="url"
+                  required
+                  value={svcEndpoint}
+                  onChange={event => setSvcEndpoint(event.target.value)}
+                  placeholder="https://agent.example.com"
+                  aria-label={t('Server URL')}
+                />
               </label>
               <div className="om-label">
                 <span>{t('Authentication')}</span>
@@ -613,29 +609,25 @@ export function AgentRuntimeSettings({
               {svcAuthType !== 'none' && (
                 <label className="om-label">
                   <span>{t('API key / Token')}</span>
-                  <span className="om-field">
-                    <input
-                      type="password"
-                      value={svcSecret}
-                      onChange={event => setSvcSecret(event.target.value)}
-                      placeholder={t('Stored privately on the server')}
-                      aria-label={t('API key / Token')}
-                    />
-                  </span>
+                  <Input
+                    type="password"
+                    value={svcSecret}
+                    onChange={event => setSvcSecret(event.target.value)}
+                    placeholder={t('Stored privately on the server')}
+                    aria-label={t('API key / Token')}
+                  />
                 </label>
               )}
               {svcAuthType === 'api-key' && (
                 <label className="om-label">
                   <span>{t('Header name')}</span>
-                  <span className="om-field">
-                    <input
-                      type="text"
-                      value={svcHeaderName}
-                      onChange={event => setSvcHeaderName(event.target.value)}
-                      placeholder="X-API-Key"
-                      aria-label={t('Header name')}
-                    />
-                  </span>
+                  <Input
+                    type="text"
+                    value={svcHeaderName}
+                    onChange={event => setSvcHeaderName(event.target.value)}
+                    placeholder="X-API-Key"
+                    aria-label={t('Header name')}
+                  />
                 </label>
               )}
             </div>

@@ -11,7 +11,7 @@ import { useI18n } from '../i18n/I18n';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
-import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, openResolutionGate, resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
+import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, openResolutionGate, requiredPlanForResolution, resolveWorkspaceBillingNotice } from './monetization/monetizationGateBus';
 import type { HostedSubscriptionAccount } from './accountOffer';
 import { useAccountSummary, type CloudAccountSummary } from './AccountSettings';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
@@ -451,6 +451,7 @@ export function ModelPickerUpgradeBar({
   ctaLabel,
   exposure,
   onClick,
+  account: accountProp,
   previewHover = false,
   className,
   buttonClassName,
@@ -459,16 +460,22 @@ export function ModelPickerUpgradeBar({
   ctaLabel?: string;
   exposure?: ReactNode;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  account?: AccountSummary | null;
   previewHover?: boolean;
   className?: string;
   buttonClassName?: string;
 }) {
   const { t } = useI18n();
+  const { account: liveAccount } = useAccountSummary({ eager: false });
+  const account = accountProp !== undefined ? accountProp : liveAccount;
+  const cloudAccount = account as HostedSubscriptionAccount | null;
+  const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const isTeamNonOwner = resolveWorkspaceBillingNotice(cloudAccount).isTeamNonOwner;
   const [dismissed, setDismissed] = useState<boolean>(readYearEndBarDismissed);
 
   useEffect(() => subscribeYearEndBarDismissed(() => setDismissed(readYearEndBarDismissed())), []);
 
-  if (dismissed) return null;
+  if (dismissed || isTeamNonOwner || isUltra) return null;
 
   return (
     <div className={cn('om-sa-model-yearend-wrap', className)} data-preview-hover={previewHover || undefined}>
@@ -476,7 +483,10 @@ export function ModelPickerUpgradeBar({
         variant="plain"
         type="button"
         className={cn('om-sa-model-yearend-bar', buttonClassName)}
-        onClick={onClick}
+        onClick={event => {
+          if (isTeamNonOwner || isUltra) return;
+          onClick(event);
+        }}
       >
         {exposure}
         <RiFlashlightFill size={12} aria-hidden="true" />
@@ -506,6 +516,21 @@ export type MediaModelTierState =
   | { kind: 'free'; label: string; locked: false }
   | { kind: 'plus' | 'pro'; label: string; locked: true }
   | { kind: 'none'; locked: false };
+
+/** Returns true when a parameter field controls output resolution (including Seedream `size` fields). */
+export function isResolutionParameterField(field: { key?: string; standardKey?: string }): boolean {
+  return field.standardKey === 'resolution'
+    || field.key === 'resolution'
+    || field.standardKey === 'size'
+    || field.key === 'size';
+}
+
+/** Display plan name for resolution upgrade copy (e.g. "Pro", "Max", "Ultra"). */
+export function resolutionUpgradePlanLabel(plan: 'pro' | 'max' | 'ultra'): string {
+  if (plan === 'ultra') return 'Ultra';
+  if (plan === 'max') return 'Max';
+  return 'Pro';
+}
 
 /** Canonical tier badge for a locked high-resolution choice (aligned with shared/image-resolution-cap.ts). */
 export function resolutionLockedTier(value: string): { tier: 'pro' | 'max'; label: string } {
@@ -681,7 +706,7 @@ export function useMediaModelTierGate({
     );
   };
 
-  const handleLockedResolutionClick = (_value: string, labelText: string) => {
+  const handleLockedResolutionClick = (value: string, labelText: string) => {
     const clickedEntryId = entryId;
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
     if (cloudGuest) {
@@ -697,8 +722,10 @@ export function useMediaModelTierGate({
       });
       return;
     }
+    const requiredPlan = requiredPlanForResolution(value || labelText);
     openResolutionGate({
       resolutionLabel: labelText,
+      requiredPlan,
       pageName: 'creative_studio',
       studioId,
       modality: pickerModality,

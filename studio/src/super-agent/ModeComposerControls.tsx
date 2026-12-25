@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { planMediaEntitlement } from '../../../shared/account-plan';
 import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
@@ -46,7 +47,7 @@ import { normalizePlanTier } from '../motion/yearEndFlagships';
 import { MediaModelPopover } from '../motion/MediaModelPopover';
 import { ModelPickerTierTag, openModelPickerPricing } from '../motion/ModelPickerMenu';
 import { isResolutionLockedForComposer } from '../../../shared/image-resolution-cap';
-import { openResolutionGate } from '../motion/monetization/monetizationGateBus';
+import { openResolutionGate, requiredPlanForResolution } from '../motion/monetization/monetizationGateBus';
 import { reportYearEndClickV2 } from '../motion/yearEndTracking';
 import { resolvePickerStudioId } from './chatStudioId';
 import { findPreferredTemplateModel } from '../motion/creationModels';
@@ -1445,7 +1446,7 @@ export function ModeComposerTopBar({
     );
   };
 
-  const handleLockedResolutionClick = (modality: Modality) => (_value: string, labelText: string, entryId?: string) => {
+  const handleLockedResolutionClick = (modality: Modality) => (value: string, labelText: string, entryId?: string) => {
     if (cloudGuest) {
       openEntitlementModal({
         mode: 'guest',
@@ -1459,8 +1460,10 @@ export function ModeComposerTopBar({
       });
       return;
     }
+    const requiredPlan = requiredPlanForResolution(value || labelText);
     openResolutionGate({
       resolutionLabel: labelText,
+      requiredPlan,
       pageName: 'creative_studio',
       studioId: pickerStudioId,
       modality: modality === 'image' || modality === 'video' || modality === 'audio' ? modality : 'all',
@@ -1682,10 +1685,11 @@ export function ModeComposerTopBar({
       <div className="om-sa-mode-field">
         <span className="om-sa-popover-label">{t('Reference website URL')}</span>
         <div className="om-sa-mode-url-row">
-          <input
+          <Input
             type="url"
             aria-label={t('Reference website URL')}
-            className="om-sa-mode-url-input"
+            className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+            inputClassName="om-sa-mode-url-input px-0"
             aria-invalid={(isWebClone && hasUrl && !cloneHost) || undefined}
             value={isWebClone ? options.webReferenceUrl : urlDraft}
             placeholder="https://example.com"
@@ -3358,9 +3362,11 @@ export function ModeComposerTopBar({
             <div className="om-sa-mode-field">
               <span className="om-sa-popover-label">{t('Reference website URL')}</span>
               <div className="om-sa-mode-url-row">
-                <input
+                <Input
                   type="url"
-                  className="om-sa-mode-url-input"
+                  aria-label={t('Reference website URL')}
+                  className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-sa-mode-url-input px-0"
                   value={urlDraft}
                   placeholder="https://example.com"
                   onChange={event => setUrlDraft(event.target.value)}
@@ -3466,9 +3472,11 @@ export function ModeComposerTopBar({
             <div className="om-sa-mode-field">
               <span className="om-sa-popover-label">{t('Local project folder path')}</span>
               <div className="om-sa-mode-url-row">
-                <input
+                <Input
                   type="text"
-                  className="om-sa-mode-url-input"
+                  aria-label={t('Local project folder path')}
+                  className="h-auto min-w-0 flex-1 overflow-visible rounded-none border-0 bg-transparent ring-0 focus-within:ring-0"
+                  inputClassName="om-sa-mode-url-input px-0"
                   value={workdirDraft}
                   placeholder="/path/to/repo"
                   onChange={event => setWorkdirDraft(event.target.value)}

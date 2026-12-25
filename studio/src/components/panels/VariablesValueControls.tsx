@@ -5,6 +5,7 @@
  * immediately.
  */
 
+import { Checkbox } from "open-design-ui/checkbox";
 import { Slider } from "open-design-ui/slider";
 import { ColorField } from "../editor/propertyPanelColor";
 import { FieldInput, NativeSelect } from "../ui/FormField";
@@ -154,11 +155,11 @@ export function PreviewValueControl({
   switch (decl.type) {
     case "boolean":
       return (
-        <input
-          type="checkbox"
+        <Checkbox
+          aria-label={decl.label}
           checked={current === true}
           onChange={(e) => onCommit(e.target.checked)}
-          className="h-3.5 w-3.5 accent-neutral-400"
+          className="shrink-0"
         />
       );
     case "enum":

@@ -2,7 +2,6 @@ import { ExportCancel, downloadExport, exportStage } from './common/ExportJobAct
 import { useState } from 'react';
 import RiDownload2Line from 'open-design-ui/icons/download-2-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import type { MissingArchiveAsset, ProjectExportOptions } from '@shared/types';
 import { MissingAssetsDialog } from './modals/MissingAssetsDialog';
 import { api, ApiError, JobCancelledError } from '../api/client';
@@ -72,7 +71,7 @@ export function ProjectDownload({ projectId, projectLabel, disabled, exportOptio
 
   const progress = busy || job ? exportStage(job, t.exportTask) : undefined;
   const trigger = projectLabel ? (
-    <IconButton
+    <Button
       type="button"
       variant="ghost"
       size="sm"

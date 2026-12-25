@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
@@ -72,7 +71,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
             </Button>
           </Tooltip>
           <Tooltip label={t('Copy share link')} side="bottom">
-            <IconButton
+            <Button
               variant="ghost"
               size="sm"
               type="button"

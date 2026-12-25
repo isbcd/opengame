@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Modal } from 'open-design-ui/modal';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { assetMediaUrl, assetSourceLabel, assetVersion, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
@@ -50,13 +50,13 @@ function AssetNameEditor({ name, saving, onRename }: { name: string; saving: boo
     finally { submitting.current = false; setPending(false); }
   };
   return <div className="om-asset-name" aria-busy={pending}>
-    {editing ? <label className="om-field"><input ref={input} aria-label={t('Asset name')} maxLength={200} value={draft} readOnly={saving || pending}
+    {editing ? <Input ref={input} aria-label={t('Asset name')} maxLength={200} value={draft} readOnly={saving || pending}
       onChange={event => setDraft(event.target.value)} onBlur={() => void save(false)}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); void save(true); }
         if (event.key === 'Escape' && !submitting.current) { event.preventDefault(); event.stopPropagation(); finish(true); }
-      }} /></label>
+      }} />
       : <h2 className="om-subtitle" aria-label={name}><Tooltip label={name} disabled={!overflow} wrap withinDialog><Button variant="plain" ref={trigger} className="om-nav-item om-asset-name-display" aria-label={t('Rename')} disabled={saving}
         onClick={() => { setDraft(name); finished.current = false; setEditing(true); }}>
         <span ref={label}>{name}</span><RiEditLine size={16} />
@@ -112,18 +112,17 @@ function AssetVersionItem({
         {preview}<span ref={details}>{children}</span>{selected && <RiCheckLine size={14} />}
       </Button>
       {onDelete && (
-        <IconButton
+        <Button
           size="sm"
           variant="plain"
           type="button"
           className="om-asset-version-delete"
           aria-label={deleteLabel ?? 'Delete version'}
-          icon={<RiDeleteBinLine size={13} />}
           onClick={event => {
             event.stopPropagation();
             onDelete();
           }}
-        />
+><RiDeleteBinLine size={13} /></Button>
       )}
     </div>
   );

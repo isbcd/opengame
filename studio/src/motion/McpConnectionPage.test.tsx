@@ -595,7 +595,7 @@ it('shows all twelve curated examples, filters by section and previews video, br
   await act(async () => [...preview.querySelectorAll('button')].find(node => node.textContent === 'Copy Prompt')!.click());
   expect(preview.querySelector('textarea')?.value).toBe(copy.mock.calls[0][0]);
   expect([...preview.querySelectorAll('footer button')].map(node => node.textContent)).toEqual(['Copy Prompt']);
-  await act(async () => preview.querySelector<HTMLButtonElement>('.om-mcp-demo-dismiss')!.click());
+  await act(async () => preview.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
   expect(document.querySelector('[role=dialog]')).toBeNull();
 });
 

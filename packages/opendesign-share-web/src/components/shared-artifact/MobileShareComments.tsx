@@ -1,9 +1,17 @@
 import { useI18n } from "@/lib/i18n-context";
+import { Button } from "open-design-ui/button";
+import RiCloseLine from "open-design-ui/icons/close-line";
 import { type ReactNode, useEffect, useRef } from "react";
 import styles from "./MobileShareComments.module.css";
 import { CommentIcon } from "./icons";
 
-/** Read-only presentation; transport and selection remain owned by the route. */
+/**
+ * Read-only presentation; transport and selection remain owned by the route.
+ *
+ * Intentionally keeps a non-modal bottom-sheet `<dialog open>` drawer rather
+ * than a centered `open-design-ui/modal` overlay so the upper 38-60% of the
+ * artifact canvas and its comment pins stay visible and interactive on mobile.
+ */
 export function MobileShareComments({
   open,
   count,
@@ -41,9 +49,10 @@ export function MobileShareComments({
     .trim();
   return (
     <>
-      <button
+      <Button
         ref={entry}
         type="button"
+        variant="plain"
         className={styles.entry}
         data-share-mobile-entry=""
         aria-expanded={open}
@@ -53,7 +62,7 @@ export function MobileShareComments({
         <CommentIcon />
         {title}
         {count ? <span data-share-mobile-count="">{count}</span> : null}
-      </button>
+      </Button>
       {open ? (
         <dialog
           open
@@ -71,17 +80,19 @@ export function MobileShareComments({
               {detail ? t("share.comment.details") : title}
               {!detail && count ? <small>{count}</small> : null}
             </span>
-            <button
+            <Button
               ref={close}
               type="button"
+              variant="plain"
+              className="inline-flex items-center justify-center"
               aria-label={t("share.page.collapseComments")}
               onClick={() => {
                 onClose();
                 entry.current?.focus();
               }}
             >
-              ×
-            </button>
+              <RiCloseLine size={18} aria-hidden="true" />
+            </Button>
           </header>
           <div className={styles.body}>{children}</div>
           <p className={styles.note} data-share-mobile-instruction="">

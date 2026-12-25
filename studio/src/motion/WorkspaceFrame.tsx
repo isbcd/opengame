@@ -15,7 +15,7 @@ import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { parseProjectIdFromHash } from '../utils/projectRouting';
 import type { WorkspaceRoute } from './workspaceRouting';
 import isMobile from 'ismobilejs';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import type { SkillCategory } from './skillCategories';
 import { useProjectArchives } from './ProjectArchives';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -1392,7 +1392,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     <StudioConnectionToast reconnecting={reconnecting} />
     {isDesktopApp() && <Suspense fallback={null}><LazyDesktopUpdatePrompt /></Suspense>}
     {archives.manager}
-    <Dialog.Root open={showProjectNavigation && sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
       <div
         className="om-app-shell"
@@ -1474,12 +1473,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                   <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
                 </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
-      <Dialog.Portal>
-        <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
-        <Dialog.Popup id="om-project-navigation" className="motion-sidebar-drawer" aria-label={t('Project list')} onKeyDown={event => event.stopPropagation()}>
-          <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
-        </Dialog.Popup>
-      </Dialog.Portal>
+      <Dialog.Root open={showProjectNavigation && sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
+        <Dialog.Portal>
+          <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
+          <Dialog.Popup id="om-project-navigation" className="motion-sidebar-drawer" aria-label={t('Project list')} onKeyDown={event => event.stopPropagation()}>
+            <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
       {showProjectNavigation && !narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
         <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
       </div>}
@@ -1490,7 +1491,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               <RiInformationLine size={16} />
               <span title={t(notice)}>{t(notice)}</span>
             </div>
-            <IconButton type="button" variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Dismiss notice')}
+            <Button type="button" variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Dismiss notice')}
               onClick={dismissNotice} icon={<RiCloseLine size={14} />} />
           </div>
         ) : <ErrorNotice key={noticeKey} message={notice} onDismiss={dismissNotice} />)}
@@ -1576,7 +1577,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         </div>
       </div>
     </div>
-    </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
     {!editorRoute && !hostChrome && !helpInSidebar && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}
@@ -1599,5 +1599,5 @@ export function WorkspaceMenuButton() {
   const visible = sidebarOpen && !navigationCollapsed;
   // Collapsing the docked navigation is a toggle, not a dismiss, so the icon-only
   // control keeps its tooltip in both states like the app-sidebar toggle.
-  return <Tooltip label={t(visible ? 'Collapse project list' : 'Open project list')} wrap><IconButton variant="plain" className="motion-icon-button motion-workspace-menu" onClick={event => { if (!visible) trackStudioClick('header', 'open_project_drawer', workspace.status?.projectId, clickMethod(event)); toggleSidebar(); }} aria-expanded={visible} aria-label={t(visible ? 'Collapse project list' : 'Open project list')} icon={<RiSideBarLine size={16} className="motion-icon" />} /></Tooltip>;
+  return <Tooltip label={t(visible ? 'Collapse project list' : 'Open project list')} wrap><Button variant="plain" className="motion-icon-button motion-workspace-menu" onClick={event => { if (!visible) trackStudioClick('header', 'open_project_drawer', workspace.status?.projectId, clickMethod(event)); toggleSidebar(); }} aria-expanded={visible} aria-label={t(visible ? 'Collapse project list' : 'Open project list')}><RiSideBarLine size={16} className="motion-icon" /></Button></Tooltip>;
 }

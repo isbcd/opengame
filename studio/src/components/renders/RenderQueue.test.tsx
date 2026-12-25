@@ -327,7 +327,7 @@ function mountGifQueue() {
 }
 
 function enterGifLoop(host: HTMLElement, value: string) {
-  const input = host.querySelector<HTMLInputElement>('input[type="number"]');
+  const input = host.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input');
   if (!input) throw new Error("missing loop count");
   act(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -343,7 +343,7 @@ describe("GIF export controls", () => {
     const host = mountRenderQueue(onStartRender);
     await chooseByArrowing(triggerFor(host, "Format"), 3);
     expect(getPersistedRenderSettings().format).toBe("gif");
-    const input = host.querySelector<HTMLInputElement>('input[type="number"]');
+    const input = host.querySelector<HTMLInputElement>('[data-slot="input-number-group"] input');
     expect(input?.value).toBe("0");
     act(() => exportButtonIn(host).click());
     expect(onStartRender).toHaveBeenCalledWith("gif", "standard", "auto", 30, false, 0);
@@ -414,7 +414,7 @@ it("MVP restores GIF preferences with the native frame-rate cap and ignores hidd
   const host = mountRenderQueue(start, undefined, true);
   expect(triggerFor(host, "Format").textContent).toContain("GIF");
   expect(triggerFor(host, "Frame rate").textContent).toContain("30 fps");
-  expect(host.querySelector('input[type="number"]')).toBeNull();
+  expect(host.querySelector('[data-slot="input-number-group"] input')).toBeNull();
   expect(host.textContent).not.toContain("GIF loop count");
   expect(host.textContent).not.toContain("GPU");
   fire(exportButtonIn(host), "click");

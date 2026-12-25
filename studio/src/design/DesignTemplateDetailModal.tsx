@@ -7,7 +7,6 @@ import {
   designViewports, findDesignScenario,
   type DesignTemplateSummary, type DesignViewportId,
 } from '../../../shared/design-project';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
@@ -150,7 +149,7 @@ export function DesignTemplateDetailModal({
                     </Button>
                   ))}
                 </div>
-                <IconButton size="xs"
+                <Button variant="ghost" size="xs"
                   aria-label={t('Open preview in new tab')}
                   icon={<RiExternalLinkLine size={14} />}
                   onClick={() => {
@@ -190,7 +189,7 @@ export function DesignTemplateDetailModal({
             {/* Right metadata & actions sidebar */}
             <aside className="om-media-detail-info">
               <div className="om-media-detail-nav">
-                <IconButton size="xs"
+                <Button variant="ghost" size="xs"
                   aria-label={t('Close')}
                   icon={<RiCloseLine size={18} />}
                   onClick={() => {
@@ -200,8 +199,8 @@ export function DesignTemplateDetailModal({
                   }}
                 />
                 <span className="om-design-muted" style={{ marginLeft: 'auto' }}>{index + 1} / {total}</span>
-                <IconButton size="xs" aria-label={t('Previous template')} disabled={total < 2} icon={<RiArrowLeftLine size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
-                <IconButton size="xs" aria-label={t('Next template')} disabled={total < 2} icon={<RiArrowRightLine size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />
+                <Button variant="ghost" size="xs" aria-label={t('Previous template')} disabled={total < 2} icon={<RiArrowLeftLine size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
+                <Button variant="ghost" size="xs" aria-label={t('Next template')} disabled={total < 2} icon={<RiArrowRightLine size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />
               </div>
 
               <div className="om-media-detail-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -305,16 +304,17 @@ function DesignTemplateActions({ popupRef, remixing, onRecreate, onRemix }: {
         {t('Recreate this template')}<RiSparklingLine size={16} className="motion-icon" />
       </Button>
       <Tooltip label={t('Remix')} wrap portalContainer={popupRef}>
-        <IconButton
+        <Button
           type="button"
           variant="plain"
           className="om-button om-media-detail-icon-action"
           aria-label={t('Remix')}
           disabled={remixing}
           aria-busy={remixing}
-          icon={(remixing ? <RiLoader4Line size={17} className={remixing ? 'om-busy-icon' : undefined} /> : <RiFolderAddLine size={17} className={remixing ? 'om-busy-icon' : undefined} />)}
           onClick={onRemix}
-        />
+        >
+          {remixing ? <RiLoader4Line size={17} className={remixing ? 'om-busy-icon' : undefined} /> : <RiFolderAddLine size={17} className={remixing ? 'om-busy-icon' : undefined} />}
+        </Button>
       </Tooltip>
     </div>
   </div>;

@@ -1,4 +1,17 @@
-import type { SuperAgentArtifact, SuperAgentChat, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { motionExportOrderTimestampMs } from '../../../shared/export-spec';
+import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
+import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
+import type { SuperAgentArtifact, SuperAgentChat, SuperAgentIntent, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+
+export function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentIntent | undefined {
+  if (mode === 'game') return 'game';
+  if (mode === 'design') return 'design';
+  if (mode === 'research') return 'research';
+  if (mode === 'visualization') return 'visualization';
+  if (mode === 'tv') return 'tv';
+  if (mode === 'motion' || mode === 'media') return 'video';
+  return undefined;
+}
 
 export const assetKindForModality = {
   image: 'asset-image', video: 'asset-video', audio: 'asset-audio', '3d': 'asset-3d',
@@ -309,27 +322,173 @@ export function dedupeTurnProjectArtifacts(artifacts: readonly SuperAgentArtifac
   return dedupeArchivedPilotMediaArtifacts(result);
 }
 
-export function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
+export function presentChatArtifacts(artifacts: SuperAgentArtifact[], messages: SuperAgentChat['messages'] = []) {
+  artifacts = visibleMotionArtifacts(artifacts, messages);
   const { artifacts: withoutSupersededProjects, replaced } = collapseSupersededProjectArtifacts(artifacts);
   const { artifacts: dedupedMedia, replaced: replacedMedia } = collapseArchivedPilotMediaArtifacts(withoutSupersededProjects);
   for (const [oldId, nextId] of replacedMedia) {
     replaced.set(oldId, nextId);
   }
-  const motionExports = dedupedMedia.filter((item): item is SuperAgentArtifact & { projectId: string } =>
-    item.kind === 'motion-export' && Boolean(item.projectId && item.downloadUrl));
-  const latestByProject = new Map<string, SuperAgentArtifact>();
-  for (const item of motionExports) {
-    const latest = latestByProject.get(item.projectId);
-    if (!latest || (item.exportRequestedAt ?? item.createdAt) >= (latest.exportRequestedAt ?? latest.createdAt)) {
-      latestByProject.set(item.projectId, item);
+  return { artifacts: dedupedMedia, replaced };
+}
+
+export type MotionExportVersionMeta = { versionNumber: number; totalVersions: number; isLatest: boolean };
+
+function motionExportsByProject(artifacts: readonly SuperAgentArtifact[]) {
+  const groups = new Map<string, SuperAgentArtifact[]>();
+  for (const card of artifacts) {
+    if (card.kind !== 'motion-export' || !card.projectId) continue;
+    const group = groups.get(card.projectId) ?? [];
+    group.push(card);
+    groups.set(card.projectId, group);
+  }
+  for (const group of groups.values()) {
+    group.sort((a, b) => motionExportOrderTimestampMs(a) - motionExportOrderTimestampMs(b));
+  }
+  return groups;
+}
+
+export function computeMotionExportVersionMeta(artifacts: readonly SuperAgentArtifact[]) {
+  const versions = new Map<string, MotionExportVersionMeta>();
+  for (const group of motionExportsByProject(artifacts).values()) {
+    group.forEach(({ id }, index) => versions.set(id, {
+      versionNumber: index + 1, totalVersions: group.length, isLatest: index === group.length - 1,
+    }));
+  }
+  return versions;
+}
+
+export function resolveMotionExportTurnOwnership(
+  artifacts: readonly SuperAgentArtifact[],
+  artifactsById: ReadonlyMap<string, SuperAgentArtifact>,
+  rawTurns: ReadonlyArray<{
+    user?: { id?: string };
+    rest: ReadonlyArray<{ toolEvent?: { artifactId?: string }; artifactIds?: readonly string[] }>;
+  }>,
+): Map<string, number> {
+  const exportTurns = new Map<string, number>();
+  const turnByMessage = new Map(rawTurns.map((group, index) => [group.user?.id, index]));
+  for (const artifact of artifacts) {
+    if (artifact.kind !== 'motion-export' || !artifact.originTurnMessageId) continue;
+    const origin = turnByMessage.get(artifact.originTurnMessageId);
+    if (origin !== undefined) exportTurns.set(artifact.id, origin);
+  }
+  // Older cards may appear in several status reads. The first explicit reference wins over a later update.
+  rawTurns.forEach((group, index) => {
+    for (const message of group.rest) {
+      for (const id of [message.toolEvent?.artifactId, ...(message.artifactIds ?? [])]) {
+        if (id && artifactsById.get(id)?.kind === 'motion-export' && !exportTurns.has(id)) exportTurns.set(id, index);
+      }
     }
+  });
+  return exportTurns;
+}
+
+const PRIMARY_DELIVERABLE_KINDS = new Set<SuperAgentArtifact['kind']>([
+  'game-project',
+  'design-project',
+  'motion-project',
+  'motion-export',
+]);
+const SUPPORTING_DELIVERABLE_KINDS = new Set<SuperAgentArtifact['kind']>([
+  'asset-image',
+  'asset-audio',
+  'asset-video',
+  'asset-3d',
+]);
+
+export function partitionTurnDeliverables(
+  deliverableArtifacts: SuperAgentArtifact[],
+  failedExportIds: ReadonlySet<string> | undefined,
+  cloud: boolean,
+) {
+  const primaryArtifacts = deliverableArtifacts.filter(artifact => PRIMARY_DELIVERABLE_KINDS.has(artifact.kind));
+  const hasPrimaryProject = primaryArtifacts.length > 0;
+  const heroDeliverables = hasPrimaryProject
+    ? [
+        ...primaryArtifacts,
+        ...deliverableArtifacts.filter(
+          artifact => !PRIMARY_DELIVERABLE_KINDS.has(artifact.kind) && !SUPPORTING_DELIVERABLE_KINDS.has(artifact.kind),
+        ),
+      ]
+    : deliverableArtifacts;
+  const supportingAssets = hasPrimaryProject
+    ? filterDuplicateTurnExportAssets(
+        heroDeliverables,
+        deliverableArtifacts.filter(artifact => SUPPORTING_DELIVERABLE_KINDS.has(artifact.kind)),
+        failedExportIds,
+        cloud,
+      )
+    : [];
+  return { primaryArtifacts, hasPrimaryProject, heroDeliverables, supportingAssets };
+}
+
+export function filterDuplicateTurnExportAssets(
+  turnDeliverables: readonly SuperAgentArtifact[],
+  turnSupportingAssets: SuperAgentArtifact[],
+  failedExportIds: ReadonlySet<string> = new Set(),
+  cloud = false,
+): SuperAgentArtifact[] {
+  const exports = turnDeliverables.filter(card => card.kind === 'motion-export'
+    && card.exportAvailable !== false && !failedExportIds.has(card.id)
+    && (resolveMotionExportPlayUrl(card, cloud) || resolveMotionExportDownloadUrl(card, cloud)));
+  if (!exports.length) return turnSupportingAssets;
+  return turnSupportingAssets.filter(asset => asset.kind !== 'asset-video' || !exports.some(card => {
+    const hasSource = Boolean(asset.sourceExportJobId?.trim() && card.jobId?.trim());
+    const hasArchive = Boolean(card.archiveAssetId?.trim() && card.archiveVersionId?.trim()
+      && asset.assetId?.trim() && asset.versionId?.trim());
+    const sameSource = hasSource && asset.sourceExportJobId === card.jobId;
+    const sameArchive = hasArchive && card.archiveAssetId === asset.assetId && card.archiveVersionId === asset.versionId;
+    if (hasSource && hasArchive && sameSource !== sameArchive) return false;
+    return sameSource || sameArchive;
+  }));
+}
+
+// Older conversations retain a project card even after a successful archive.
+// Use the acknowledged project state, never its display name or a pending request.
+function visibleMotionArtifacts(artifacts: SuperAgentArtifact[], messages: SuperAgentChat['messages']) {
+  if (!artifacts.some(card => card.kind === 'motion-project')) return artifacts;
+  const archived = new Set<string>();
+  for (const { toolEvent: event } of messages) {
+    if (event?.status !== 'completed' || event.tool !== 'opendesign_project_write' || !event.outputPreview) continue;
+    let result;
+    try {
+      result = JSON.parse(event.outputPreview);
+    } catch {
+      // Truncated previews cannot prove an archive.
+      continue;
+    }
+    if (result?.studio !== 'motion' || typeof result.projectId !== 'string') continue;
+    if (result.trashed === true) archived.add(result.projectId);
+    if (result.trashed === false) archived.delete(result.projectId);
   }
-  for (const item of motionExports) {
-    const latest = latestByProject.get(item.projectId);
-    if (latest && latest.id !== item.id) replaced.set(item.id, latest.id);
+  return archived.size
+    ? artifacts.filter(card => card.kind !== 'motion-project' || !card.projectId || !archived.has(card.projectId))
+    : artifacts;
+}
+
+// The caller has already assigned each card to one user turn. A different
+// project or turn must retain its own primary export.
+export function groupTurnMotionExports(cards: SuperAgentArtifact[]) {
+  const exports = motionExportsByProject(cards);
+  const emitted = new Set<string>();
+  const history = new Map<string, SuperAgentArtifact[]>();
+  const visible: SuperAgentArtifact[] = [];
+  const projects = new Map(cards.filter(c => c.kind === 'motion-project' && c.projectId).map(c => [c.projectId, c]));
+  for (const card of cards) {
+    const key = card.projectId;
+    if (!key || !exports.has(key) || (card.kind !== 'motion-project' && card.kind !== 'motion-export')) {
+      visible.push(card);
+      continue;
+    }
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    const group = exports.get(key)!;
+    const latest = group[group.length - 1];
+    visible.push(latest);
+    const project = projects.get(key);
+    if (project) visible.push(project);
+    if (group.length > 1) history.set(latest.id, group.slice(0, -1).reverse());
   }
-  return {
-    artifacts: replaced.size ? dedupedMedia.filter(item => !replaced.has(item.id)) : dedupedMedia,
-    replaced,
-  };
+  return { visible, history };
 }

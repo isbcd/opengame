@@ -27,7 +27,7 @@ import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
 import { useLocation, useNavigate } from 'react-router';
 import { buildWorkspacePath, parseWorkspacePath } from '../../router/paths';
@@ -258,7 +258,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       <LazyStyle id="canvas-subbar" css={canvasSubbarCss} />
       <div className="otv-row2-left">
         {paneEmbed && (
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="sm"
@@ -317,7 +317,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
               }}
               options={projects.map((p) => ({ value: p.id, label: p.name }))}
             />
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="xs"
@@ -455,7 +455,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
                             </span>
                             <span className="otv-canvas-switcher-count">{displayNodeCount}</span>
                           </Button>
-                          <IconButton
+                          <Button
                             type="button"
                             variant="ghost"
                             size="xs"
@@ -469,7 +469,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
                             }}
                           />
                           {canvases.length > 1 && (
-                            <IconButton
+                            <Button
                               type="button"
                               variant="ghost"
                               size="xs"
@@ -525,7 +525,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
           </Button>
         )}
 
-        <IconButton
+        <Button
           type="button"
           variant="ghost"
           size="sm"
@@ -541,7 +541,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
           data-testid="undo-btn"
         />
 
-        <IconButton
+        <Button
           type="button"
           variant="ghost"
           size="sm"
@@ -715,8 +715,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             }}
           >
             <PopoverTitle style={{ fontSize: 'var(--od-text-sm)' }}>{t.workspace.saveTemplate}</PopoverTitle>
-            <input
-              className="otv-input"
+            <Input
               value={templateName}
               disabled={savingTemplate}
               onChange={(e) => {
@@ -725,8 +724,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
               }}
               placeholder={copy.templateName}
             />
-            <input
-              className="otv-input"
+            <Input
               value={templateDesc}
               disabled={savingTemplate}
               onChange={(e) => setTemplateDesc(e.target.value)}
@@ -859,7 +857,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
         >
           <DropdownTrigger
             render={
-              <IconButton
+              <Button
                 ref={moreBtnRef}
                 type="button"
                 variant="ghost"

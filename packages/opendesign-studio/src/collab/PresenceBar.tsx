@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import type { CollabCloudMemberDirectoryEntry } from '../shims/contracts';
 import type { CollabPresenceMember } from './collab-client';
 import styles from './PresenceBar.module.css';
@@ -127,22 +128,6 @@ export function PresenceBar({
     { count: total },
   );
 
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
-
   // Presence answers "who ELSE is in here". A roster of one, where that one is
   // you, answers nothing — it rendered your own avatar over your own project
   // and captioned it "你正在查看此项目" (acceptance #19). Self still leads the
@@ -157,36 +142,47 @@ export function PresenceBar({
       role="group"
       aria-label={label}
     >
-      <Button
-        type="button"
-        variant="plain"
-        data-variant="plain"
-        className={styles.bar}
-        aria-label={label}
-        aria-expanded={open}
-        aria-controls={popoverId}
-        aria-haspopup="dialog"
-        onClick={() => setOpen((value) => !value)}
-      >
-        {shown.map((member) => (
-          <span
-            key={member.memberId}
-            className={styles.avatar}
-            data-role={member.role ?? 'member'}
-            data-self={resolvedSelf?.memberId === member.memberId ? 'true' : undefined}
-            title={displayName(member)}
-          >
-            {initials(displayName(member))}
-          </span>
-        ))}
-        {overflow > 0 && (
-          <span className={styles.overflow} title={t('collabPresence.moreOnline', { count: overflow })}>
-            +{overflow}
-          </span>
-        )}
-      </Button>
-      {open ? (
-        <div id={popoverId} className={styles.popover} role="dialog" aria-label={t('collabPresence.dialogTitle')}>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          aria-controls={popoverId}
+          render={
+            <Button
+              type="button"
+              variant="plain"
+              data-variant="plain"
+              className={styles.bar}
+              aria-label={label}
+            />
+          }
+        >
+          {shown.map((member) => (
+            <span
+              key={member.memberId}
+              className={styles.avatar}
+              data-role={member.role ?? 'member'}
+              data-self={resolvedSelf?.memberId === member.memberId ? 'true' : undefined}
+              title={displayName(member)}
+            >
+              {initials(displayName(member))}
+            </span>
+          ))}
+          {overflow > 0 && (
+            <span className={styles.overflow} title={t('collabPresence.moreOnline', { count: overflow })}>
+              +{overflow}
+            </span>
+          )}
+        </PopoverTrigger>
+        <PopoverContent
+          id={popoverId}
+          container={containerRef}
+          positionMethod="fixed"
+          side="bottom"
+          align="end"
+          sideOffset={10}
+          positionerClassName={styles.popoverPositioner}
+          className={styles.popover}
+          aria-label={t('collabPresence.dialogTitle')}
+        >
           <div className={styles.popoverHeader}>
             <strong>{t('collabPresence.dialogTitle')}</strong>
             <span>{t('collabPresence.onlineCount', { count: total })}</span>
@@ -217,8 +213,8 @@ export function PresenceBar({
               );
             })}
           </ul>
-        </div>
-      ) : null}
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }

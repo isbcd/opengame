@@ -7,7 +7,7 @@ import { isApiMounted } from '../../api/transport';
 import { remakeApi, remakeErrorMessage } from '../../api/remake';
 import { cloudEnabled, isCloud } from '@/api/cloud';
 import agentPanelCss from '../agent/agent-panel.css?inline';
-import { launchCloudPrompt } from './cloudLaunch';
+import { appendCloudMentionContext, launchCloudPrompt, stripTrailingMentionTrigger } from './cloudLaunch';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
@@ -32,7 +32,6 @@ import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { Button } from 'open-design-ui/button';
 import { PortalContainer } from '../../productRoot';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import { useLocation, useNavigate } from 'react-router';
 import type { AgentPermissionMode } from '@shared/agent-types';
@@ -471,10 +470,7 @@ export function HomeView() {
     if (!mentions.some((m) => m.kind === item.kind && m.id === item.id)) {
       setMentions((prev) => [...prev, item]);
     }
-    const token = `${item.value} `;
-    setPrompt((prev) =>
-      prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
-    );
+    setPrompt(stripTrailingMentionTrigger);
     setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
     requestAnimationFrame(() => composerInputRef.current?.focus());
   };
@@ -726,8 +722,11 @@ export function HomeView() {
           option_value: filesToUpload.some(file => !validateVideo(file)) ? 'upload' : 'story',
         });
       }
+      const baseCloudPrompt = chatAdaptation ? trimmedPrompt : effectivePrompt;
+      const cloudPrompt = appendCloudMentionContext(baseCloudPrompt, mentions, t.home.preferredModelsLabel);
       await launchCloudPrompt({
-        prompt: chatAdaptation ? trimmedPrompt : effectivePrompt,
+        prompt: cloudPrompt,
+        projectTitle: baseCloudPrompt,
         adaptation: chatAdaptation ? {
           target,
           list: listingHistory,
@@ -749,6 +748,7 @@ export function HomeView() {
         fallbackError: t.cloud.failed,
         onSuccess: () => {
           setPrompt('');
+          setMentions([]);
           clearStagedFiles();
           setAdaptChoice(fromBookmark ? { key: choiceKey, active: false } : undefined);
           draftTracking.reset(scope);
@@ -1142,7 +1142,7 @@ export function HomeView() {
                 >
                   <DropdownTrigger
                     render={
-                      <IconButton
+                      <Button
                         type="button"
                         variant="ghost"
                         size="sm"
@@ -1247,7 +1247,7 @@ export function HomeView() {
                     e.currentTarget.value = '';
                   }}
                 />
-                <IconButton
+                <Button
                   type="button"
                   variant="plain"
                   className="otv-icon-action otv-editor-toggle"
@@ -1272,9 +1272,10 @@ export function HomeView() {
                       : 'Reference a generation model or attach a file'
                   }
                   data-testid="home-mention-btn"
-                  icon={<RiAtLine size={14} />}
-                />
-                <IconButton
+                >
+                  <RiAtLine size={14} />
+                </Button>
+                <Button
                   type="button"
                   variant="plain"
                   className="otv-icon-action otv-editor-toggle"
@@ -1288,8 +1289,9 @@ export function HomeView() {
                   title={isZh ? '快捷指令' : 'Quick commands'}
                   aria-label={isZh ? '快捷指令' : 'Quick commands'}
                   data-testid="home-slash-btn"
-                  icon={<RiSlashCommands2 size={14} />}
-                />
+                >
+                  <RiSlashCommands2 size={14} />
+                </Button>
                 {!isCloud() && <AgentModelPicker
                   agentId={selectedAgentId} modelId={selectedModelId || 'default'} reasoning={selectedReasoning}
                   side="bottom" align="start" disabled={busy} isZh={isZh} testId="home-agent-picker"
@@ -1374,7 +1376,7 @@ export function HomeView() {
                   <RiShieldCheckLine size={11} />
                   <span>{permissionMode === 'on-request' ? t.agentStatus.step : t.agentStatus.auto}</span>
                 </Button>
-                <IconButton
+                <Button
                   type="button"
                   variant="primary"
                   size="sm"

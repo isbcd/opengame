@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from 'open-design-ui/alert';
 import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useI18n } from '../i18n/I18n';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
@@ -192,7 +191,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     onCancel={event => { event.preventDefault(); close(); }}
     {...authCaptureAttributes}>
     <div className="om-embedded-auth-layout">
-      <IconButton size="xs" type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RiCloseLine size={18} />} onClick={close} />
+      <Button size="xs" type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RiCloseLine size={18} />} onClick={close} />
       <div className="om-embedded-auth-form-pane">
         {(!configuration || redirecting) && <div className="om-embedded-auth-heading">
           <h1>{t('Welcome to OpenDesign')}</h1>

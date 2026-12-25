@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { IconButton } from "open-design-ui/icon-button";
 import { useI18n } from "../../i18n/I18n";
 import { useEffect, useRef, useState } from "react";
 import type { ColorGradingCapturedFrame } from "./useColorGradingPreviews";
@@ -216,14 +215,15 @@ export function PropertyPanelColorScopes({
         </Button>
         <span className="flex items-center gap-2">
           {open && (
-            <IconButton variant="plain"
+            <Button variant="plain"
               type="button"
               aria-label={t("Refresh scopes")}
               title={t("Refresh scopes")}
               onClick={refresh}
               className="p-1 text-panel-text-4 hover:text-panel-text-1"
-              icon={<RotateCw size={10} />}
-            />
+            >
+              <RotateCw size={10} />
+            </Button>
           )}
         </span>
       </div>

@@ -1,5 +1,4 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetVersion, LibraryAsset } from '../../../shared/asset-library';
@@ -416,37 +415,40 @@ export function SoundPlayerDock({
           <>
             <div className="om-sound-dock-transport">
               <Tooltip label={t('Previous track')}>
-                <IconButton
+                <Button
                   type="button"
                   variant="plain"
                   className="om-nav-item om-sound-dock-icon"
                   disabled={!player.canStepPrev}
                   aria-label={t('Previous track')}
                   onClick={() => player.stepTrack(-1)}
-                  icon={<RiSkipLeftFill size={15} />}
-                />
+                >
+                  <RiSkipLeftFill size={15} />
+                </Button>
               </Tooltip>
               <Tooltip label={t(playing ? 'Pause' : 'Play')}>
-                <IconButton
+                <Button
                   type="button"
                   variant="plain"
                   className="om-sound-dock-play hf-od-primary"
                   disabled={loading || !resolvedSrc}
                   aria-label={t(playing ? 'Pause' : 'Play')}
                   onClick={player.togglePlay}
-                  icon={<RemixIcon name={loading ? 'loader-4-line' : playing ? 'pause-fill' : 'play-fill'} size={16} className={loading ? 'animate-spin motion-reduce:animate-none' : !playing ? 'om-sound-play-glyph' : undefined} />}
-                />
+                >
+                  <RemixIcon name={loading ? 'loader-4-line' : playing ? 'pause-fill' : 'play-fill'} size={16} className={loading ? 'animate-spin motion-reduce:animate-none' : !playing ? 'om-sound-play-glyph' : undefined} />
+                </Button>
               </Tooltip>
               <Tooltip label={t('Next track')}>
-                <IconButton
+                <Button
                   type="button"
                   variant="plain"
                   className="om-nav-item om-sound-dock-icon"
                   disabled={!player.canStepNext}
                   aria-label={t('Next track')}
                   onClick={() => player.stepTrack(1)}
-                  icon={<RiSkipRightFill size={15} />}
-                />
+                >
+                  <RiSkipRightFill size={15} />
+                </Button>
               </Tooltip>
             </div>
 
@@ -505,7 +507,7 @@ export function SoundPlayerDock({
 
         <div className="om-sound-dock-volume">
           <Tooltip label={t(silent ? 'Unmute audio' : 'Mute audio')}>
-            <IconButton
+            <Button
               type="button"
               variant="plain"
               className="om-nav-item om-sound-dock-icon"
@@ -515,8 +517,9 @@ export function SoundPlayerDock({
                 if (silent && volume === 0) player.setVolume(1);
                 player.setMuted(!silent);
               }}
-              icon={<RemixIcon name={silent ? 'volume-mute-line' : volume >= 0.5 ? 'volume-up-line' : 'volume-down-line'} size={15} />}
-            />
+            >
+              <RemixIcon name={silent ? 'volume-mute-line' : volume >= 0.5 ? 'volume-up-line' : 'volume-down-line'} size={15} />
+            </Button>
           </Tooltip>
           <Slider
             label={t('Preview volume')}
@@ -531,14 +534,15 @@ export function SoundPlayerDock({
         </div>
 
         <Tooltip label={t('Close player')}>
-          <IconButton
+          <Button
             type="button"
             variant="plain"
             className="om-nav-item om-sound-dock-icon"
             aria-label={t('Close player')}
             onClick={player.close}
-            icon={<RiCloseLine size={15} />}
-          />
+          >
+            <RiCloseLine size={15} />
+          </Button>
         </Tooltip>
       </div>
     </section>

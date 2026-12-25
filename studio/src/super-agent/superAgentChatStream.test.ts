@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 import { chatStreamSnapshot, chatStreamUpdate } from '../../../shared/super-agent-stream';
-import { clearSuperAgentCache, getSuperAgentChat, peekCachedSuperAgentChat, subscribeSuperAgentChat } from './superAgentClient';
+import { clearSuperAgentCache, getSuperAgentChat, peekCachedSuperAgentChat, subscribeSuperAgentChat, updateSuperAgentQueuedMessage } from './superAgentClient';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
@@ -43,6 +43,32 @@ describe('conversation stream', () => {
     vi.stubGlobal('EventSource', FakeEventSource);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps streamed Motion metadata on a delayed queue PATCH but accepts a newer revision', async () => {
+    setClientCacheOverrideForTest(true);
+    clearSuperAgentCache();
+    const live = { ...chat('Ready', 100), artifacts: [
+      { id: 'export:j', kind: 'motion-export', jobId: 'j', durationSec: 12, exportAvailable: false },
+    ] };
+    const receipt = Promise.withResolvers<Response>();
+    const late = { ...live, artifacts: [{ ...live.artifacts[0], durationSec: 13, exportAvailable: true }] };
+    vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(receipt.promise)
+      .mockResolvedValueOnce(Response.json({ conversation: { ...late, updatedAt: 101 } })));
+    const close = subscribeSuperAgentChat(live.id, () => {});
+    try {
+      const sent = updateSuperAgentQueuedMessage(live.id, 'q1', { text: 'Edit' });
+      FakeEventSource.instances[0].emit('chat', JSON.stringify(live), '1');
+      receipt.resolve(Response.json({ conversation: late }));
+      await sent;
+      expect(peekCachedSuperAgentChat(live.id)?.artifacts).toEqual(live.artifacts);
+      await updateSuperAgentQueuedMessage(live.id, 'q1', { text: 'Edit again' });
+      expect(peekCachedSuperAgentChat(live.id)?.artifacts).toEqual(late.artifacts);
+    } finally {
+      close();
+      clearSuperAgentCache();
+      setClientCacheOverrideForTest(null);
+    }
+  });
 
   it('applies patches to the conversation and subscribes again after a missed event', () => {
     const shown: SuperAgentChat[] = [];

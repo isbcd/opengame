@@ -21,7 +21,16 @@ import { uploadLibraryAsset } from '../../motion/assetClient';
 import { needsImage, sceneDestination, studioScenes } from '../../motion/creativeStudios';
 import { DurationControl } from '../../motion/GenerationParameters';
 import { MediaModelPopover } from '../../motion/MediaModelPopover';
-import { ModelPickerRow, ModelPickerTierTag, ModelPickerUpgradeBar, resolutionLockedTier, useMediaModelTierGate } from '../../motion/ModelPickerMenu';
+import {
+  isResolutionParameterField,
+  ModelPickerRow,
+  ModelPickerTierTag,
+  ModelPickerUpgradeBar,
+  resolutionLockedTier,
+  resolutionUpgradePlanLabel,
+  useMediaModelTierGate,
+} from '../../motion/ModelPickerMenu';
+import { requiredPlanForResolution } from '../../motion/monetization/monetizationGateBus';
 import { useBlackFridayActive } from '../../motion/campaignAttribution';
 import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
@@ -812,7 +821,7 @@ export function MediaStep(props: StepProps) {
                 }
                 if (field.kind === 'choice' && field.choices) {
                   const val = String(params[field.key] ?? field.default ?? field.choices[0]?.value ?? '');
-                  const isResolutionField = field.standardKey === 'resolution' || field.key === 'resolution';
+                  const isResolutionField = isResolutionParameterField(field);
                   const lockedResChoices = isResolutionField
                     ? field.choices.filter(ch => tierGate.isLockedResolution(selectedModel, String(ch.value)))
                     : [];
@@ -820,7 +829,11 @@ export function MediaStep(props: StepProps) {
                     const activeChoice = field.choices.find(ch => String(ch.value) === val);
                     const triggerLabel = formatResolutionLabel(activeChoice?.label ?? val);
                     const lockedLabels = lockedResChoices.map(ch => formatResolutionLabel(ch.label)).join(' / ');
-                    const firstLockedVal = String(lockedResChoices[0].value);
+                    const targetPlan = requiredPlanForResolution(lockedLabels);
+                    const targetPlanLabel = resolutionUpgradePlanLabel(targetPlan);
+                    const firstLockedVal = String(
+                      (lockedResChoices.find(ch => requiredPlanForResolution(String(ch.value)) === targetPlan) ?? lockedResChoices[0]).value,
+                    );
                     return (
                       <div key={field.key} className="om-step-param-field">
                         <span className="om-step-field-label">{t(field.label)}</span>
@@ -875,7 +888,7 @@ export function MediaStep(props: StepProps) {
                               <ModelPickerUpgradeBar
                                 copy={campaign
                                   ? t('Year-End 60% off · Unlock {res}', { res: lockedLabels })
-                                  : t('Upgrade to Pro to unlock {res}', { res: lockedLabels })}
+                                  : t('Upgrade to {plan} to unlock {res}', { plan: targetPlanLabel, res: lockedLabels })}
                                 onClick={() => {
                                   setResolutionMenuOpen(false);
                                   tierGate.handleLockedResolutionClick(firstLockedVal, lockedLabels);

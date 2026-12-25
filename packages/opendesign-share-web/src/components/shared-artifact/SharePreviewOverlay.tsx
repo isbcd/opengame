@@ -1,5 +1,6 @@
 import { useI18n } from "@/lib/i18n-context";
 import type { SharePreviewState } from "@/lib/share-preview-lifecycle";
+import { Button } from "open-design-ui/button";
 import { ShareCanvasSkeleton } from "./ShareLoading";
 import styles from "./SharePreviewOverlay.module.css";
 
@@ -53,9 +54,9 @@ export function SharePreviewOverlay({
         )}
       </p>
       {failed ? (
-        <button type="button" onClick={onRetry}>
+        <Button type="button" variant="plain" onClick={onRetry}>
           {t("share.update.retry")}
-        </button>
+        </Button>
       ) : null}
     </div>
   );

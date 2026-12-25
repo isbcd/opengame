@@ -1,11 +1,8 @@
 import { ConfirmDialogStyles } from './ConfirmDialogStyles';
-import { use, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { PortalContainer } from '../../productRoot';
-import { Dialog } from '@base-ui/react/dialog';
-import RiCloseLine from 'open-design-ui/icons/close-line';
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Alert } from 'open-design-ui/alert';
 import { Button, type ButtonVariant } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -48,6 +45,32 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
+  const outsideDismissBlockedRef = useRef(false);
+  const finalFocusTargetRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  finalFocusTargetRef.current = finalFocusRef?.current ?? null;
+
+  // Restore caller-specified focus both when `open` flips false and when the
+  // dialog unmounts directly after an imperative confirmation resolves.
+  useEffect(() => {
+    if (open) {
+      wasOpenRef.current = true;
+      return;
+    }
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const target = finalFocusTargetRef.current;
+      if (target) window.requestAnimationFrame(() => target.focus());
+    }
+  }, [open]);
+
+  useEffect(() => () => {
+    if (!wasOpenRef.current) return;
+    wasOpenRef.current = false;
+    const target = finalFocusTargetRef.current;
+    if (target) window.requestAnimationFrame(() => target.focus());
+  }, []);
 
   // Ensure the safe Cancel button reliably receives focus even when opened from
   // a closing Popover whose own focus-return runs on the same frame.
@@ -69,6 +92,39 @@ export function ConfirmDialog({
       if (frame2) window.cancelAnimationFrame(frame2);
     };
   }, [open]);
+
+  // Honor disablePointerDismissal while keeping Escape and explicit buttons working.
+  // Base UI Dialog with a Backdrop dismisses on intentional `click`, so intercept
+  // all pointer/mouse/click/touch events on the backdrop in window capture phase
+  // before Base UI's document listener runs.
+  useEffect(() => {
+    if (!open || (!loading && !disablePointerDismissal)) return;
+    let resetTimer = 0;
+    const blockBackdropDismiss = (e: Event) => {
+      const target = e.target;
+      if (target instanceof Element && target.matches('[data-slot="modal-backdrop"]')) {
+        outsideDismissBlockedRef.current = true;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        window.clearTimeout(resetTimer);
+        resetTimer = window.setTimeout(() => {
+          outsideDismissBlockedRef.current = false;
+        }, 0);
+      }
+    };
+    const events = ['pointerdown', 'mousedown', 'click', 'touchend'] as const;
+    for (const evt of events) {
+      window.addEventListener(evt, blockBackdropDismiss, true);
+    }
+    return () => {
+      window.clearTimeout(resetTimer);
+      outsideDismissBlockedRef.current = false;
+      for (const evt of events) {
+        window.removeEventListener(evt, blockBackdropDismiss, true);
+      }
+    };
+  }, [open, loading, disablePointerDismissal]);
 
   // Guard against dismissing or mutating the canvas behind the modal when
   // disabling the focused control moves focus back to document.body.
@@ -97,101 +153,78 @@ export function ConfirmDialog({
 
   function handlePopupKey(e: ReactKeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Escape' && !loading) return;
-    if (e.key === 'Tab') {
-      const first = e.currentTarget.querySelector<HTMLButtonElement>('.otv-modal-header button');
-      const last = e.currentTarget.querySelector<HTMLButtonElement>('.otv-modal-footer button:last-child');
-      if (e.shiftKey && e.target === first && last || !e.shiftKey && e.target === last && first) {
-        e.preventDefault();
-        (e.shiftKey ? last : first)?.focus();
-      }
-    }
     if (e.key === 'Escape') e.preventDefault();
     // Keep canvas shortcuts behind the modal, including during the portal's first frame.
     e.stopPropagation();
   }
 
   return (
-    <Dialog.Root
-      open={open}
-      modal={true}
-      disablePointerDismissal={loading || disablePointerDismissal}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen && !loading) {
-          onCancel();
-        }
-      }}
-    >
-      <Dialog.Portal container={use(PortalContainer)}>
-        <ConfirmDialogStyles />
-        <Dialog.Backdrop className="otv-modal-backdrop otv-confirm-backdrop" />
-        <Dialog.Viewport className="otv-confirm-viewport">
-          <Dialog.Popup
-            ref={popupRef}
-            onKeyDown={handlePopupKey}
-            className="otv-modal otv-modal-sm otv-confirm-dialog"
-            role="alertdialog"
-            aria-modal="true"
-            initialFocus={cancelBtnRef}
-            finalFocus={finalFocusRef ?? true}
-            data-testid={testId}
-            {...popupAttrs}
-          >
-            <div className="otv-modal-header">
-              <Dialog.Title className="otv-modal-title">{title}</Dialog.Title>
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={loading}
-                aria-label={closeLabel}
-                icon={<RiCloseLine size={16} aria-hidden="true" />}
-                onClick={onCancel}
-                data-testid={`${testId}-close`}
+    <>
+      <ConfirmDialogStyles />
+      <Modal
+        open={open}
+        size="sm"
+        title={title}
+        confirmLoading={loading}
+        labels={{ close: closeLabel, cancel: cancelLabel, confirm: confirmLabel }}
+        footer={null}
+        className="otv-confirm-dialog"
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !loading && !outsideDismissBlockedRef.current) {
+            onCancel();
+          }
+        }}
+      >
+        <div
+          ref={popupRef}
+          onKeyDown={handlePopupKey}
+          className="otv-confirm-content"
+          role="alertdialog"
+          aria-label={title}
+          data-testid={testId}
+          {...popupAttrs}
+        >
+          <div className="otv-confirm-body">
+            {details}
+            <p className="otv-confirm-description">
+              {description}
+            </p>
+            {error && (
+              <Alert
+                variant="error"
+                className="otv-confirm-error"
+                description={error}
+                data-testid={`${testId}-error`}
               />
-            </div>
+            )}
+          </div>
 
-            <div className="otv-modal-body otv-confirm-body">
-              {details}
-              <Dialog.Description className="otv-confirm-description">
-                {description}
-              </Dialog.Description>
-              {error && (
-                <Alert
-                  variant="error"
-                  className="otv-confirm-error"
-                  description={error}
-                  data-testid={`${testId}-error`}
-                />
-              )}
-            </div>
-
-            <div className="otv-modal-footer">
-              <Button
-                ref={cancelBtnRef}
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={loading}
-                onClick={onCancel}
-                data-testid={`${testId}-cancel`}
-              >
-                {cancelLabel}
-              </Button>
-              <Button
-                type="button"
-                variant={confirmVariant}
-                size="sm"
-                loading={loading}
-                disabled={loading}
-                onClick={onConfirm}
-                data-testid={`${testId}-confirm`}
-              >
-                {loading && loadingLabel ? loadingLabel : confirmLabel}
-              </Button>
-            </div>
-          </Dialog.Popup>
-        </Dialog.Viewport>
-      </Dialog.Portal>
-    </Dialog.Root>
+          <div className="otv-confirm-footer">
+            <Button
+              ref={cancelBtnRef}
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={loading}
+              onClick={onCancel}
+              data-testid={`${testId}-cancel`}
+            >
+              {cancelLabel}
+            </Button>
+            <Button
+              type="button"
+              variant={confirmVariant}
+              size="sm"
+              loading={loading}
+              disabled={loading}
+              onClick={onConfirm}
+              data-testid={`${testId}-confirm`}
+            >
+              {loading && loadingLabel ? loadingLabel : confirmLabel}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </>
   );
 }

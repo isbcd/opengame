@@ -4,7 +4,7 @@ import { RenderQueuePanel } from "../studioPanelImports";
 import { preloadableComponent } from "../../utils/preloadableComponent";
 import { warmModule } from "../../utils/chunkLoadRecovery";
 import { useI18n } from "../../i18n/I18n";
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { Tabs, TabsList, Tab, TabPanel } from "../ui/Tabs";
 import { trackV2ElementClicked, trackV2ElementViewed } from "../../motion/trackingV2";
 import { sanitizeSnakeEnum } from "../../../../tracking/v2/contract";
@@ -40,7 +40,7 @@ export function ExportDialog({ open, onOpenChange, triggerRef }: {
         className="hf-floating-motion flex max-h-[var(--available-height)] w-[min(380px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-border bg-surface text-text-1 shadow-menu outline-none h-[640px]">
         <div className="flex shrink-0 items-center justify-between px-3 py-2">
           <Popover.Title className="text-step-14 font-semibold">{t("Export")}</Popover.Title>
-          <Popover.Close render={<IconButton size="xs" aria-label={t("Close")} icon={<RiCloseLine size={16} />} />} />
+          <Popover.Close render={<Button variant="ghost" size="xs" aria-label={t("Close")} icon={<RiCloseLine size={16} />} />} />
         </div>
         <Tabs defaultValue="file" onValueChange={value => {
           trackV2ElementClicked({

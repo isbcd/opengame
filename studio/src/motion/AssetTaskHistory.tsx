@@ -1,4 +1,5 @@
 import { Button } from "open-design-ui/button";
+import { Input } from "open-design-ui/input";
 import { Tooltip } from "../components/ui/Tooltip";
 import { useState, type ReactElement, type ComponentProps } from 'react';
 import { Popover } from '../components/ui/Popover';
@@ -32,7 +33,7 @@ export function AssetTaskHistory({ tasks, selectedKey, loading, error, onRetry, 
   const visible = tasks.filter(task => (filter === 'all' || task.mode === filter) && `${task.title} ${task.detail}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return <Popover tooltip={tooltip} modal={false} open={open} onOpenChange={setOpen} align="end" aria-label={t('Task history')} className="om-task-history om-selection-panel" trigger={trigger}>
     <div className="om-task-history-heading"><span className="om-creation-icon" data-tone="agent"><RiHistoryLine size={16} /></span><strong>{t('Task history')}</strong><span className="om-badge">{tasks.length}</span></div>
-    <label className="om-field"><RiSearchLine size={15} /><input aria-label={t('Search tasks')} placeholder={t('Search tasks')} value={query} onChange={event => setQuery(event.target.value)} /></label>
+    <Input size="default" prefix={<RiSearchLine size={15} className="text-text-muted" />} aria-label={t('Search tasks')} placeholder={t('Search tasks')} value={query} onChange={event => setQuery(event.target.value)} />
     <div className="om-task-filters" role="group" aria-label={t('Task type')}>{(['all', 'direct', 'agent'] as const).map(value => <Button variant="plain" className="om-nav-item" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value !== 'all' && (value === 'direct' ? <RiSparklingLine size={14} /> : <RiChat1Line size={14} />)}{t(value === 'all' ? 'All tasks' : value === 'direct' ? 'Generate' : 'Agent')}</Button>)}</div>
     {error && <div className="om-task-history-notice" role="status"><p>{t('Could not load task history')}</p><Button variant="plain" className="om-nav-item" onClick={onRetry}><RiRefreshLine size={14} />{t('Retry')}</Button></div>}
     <div className="om-task-history-list" aria-label={t('Tasks')} aria-busy={loading}>

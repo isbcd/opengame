@@ -1,4 +1,4 @@
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { Slider } from 'open-design-ui/slider';
 import { Popover } from '@base-ui/react/popover';
 import { useEffect, useRef, useState } from 'react';
@@ -104,8 +104,9 @@ export function TimelineTrackAudioControls({ elements, trackLabel, isAudioOnly, 
           const saved = await save('muted', silent ? null : 'true', silent ? 'Unmute audio' : 'Mute audio');
           if (saved && silent && isAudioOnly && hidden) onUnhide();
         })()}
-        render={<IconButton variant="plain" aria-label={`${muteLabel} · ${trackLabel}`}
-          icon={(silent ? <RiVolumeMuteLine size={16} /> : <RiVolumeUpLine size={16} />)} />}
+        render={<Button variant="plain" aria-label={`${muteLabel} · ${trackLabel}`}>
+          {silent ? <RiVolumeMuteLine size={16} /> : <RiVolumeUpLine size={16} />}
+        </Button>}
       />
       <Popover.Portal><Popover.Positioner side="top" align="center" sideOffset={6} collisionPadding={12} className="z-150">
         <Popover.Popup

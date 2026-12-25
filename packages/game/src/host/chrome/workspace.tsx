@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { IconButton } from "open-design-ui/icon-button";
+import { Button } from "open-design-ui/button";
 import { useI18n } from "../../../../../studio/src/i18n/I18n";
 import type { WorkspaceChrome } from "../../../../../studio/src/motion/WorkspaceChromeContext";
 import { RiArrowLeftLine } from "open-design-ui/icons";
@@ -23,7 +23,7 @@ export function WorkspaceBack({ fallback, inline = false, onBack }: {
     fallback();
   };
   const button = (
-    <IconButton type="button" className="om-studio-back" size="sm" onClick={back}
+    <Button variant="ghost" type="button" className="om-studio-back" size="sm" onClick={back}
       aria-label={t("Back")} title={t("Back")} icon={<RiArrowLeftLine size={16} />} />
   );
   return inline ? button : <div className="om-page-back-row">{button}</div>;

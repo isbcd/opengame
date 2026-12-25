@@ -1,6 +1,6 @@
 // "Share your game" tip: right after a player's own game finishes building, the game boards' pointing
 // hand taps the Share button once, with a short bubble saying why. Each game shows it at most once.
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { gamePortalRoot } from '../gameHostBoundary/chrome';
@@ -246,7 +246,7 @@ export function GameShareGuide({ gameId, eligible, children }: {
                 </span>
               ))}
             </span>
-            <IconButton
+            <Button
               variant="ghost"
               size="xs"
               className="om-sa-share-guide-close size-ctl-sm"

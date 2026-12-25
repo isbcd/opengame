@@ -40,6 +40,7 @@ import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import {
   ASSET_UPLOAD_ACCEPT,
   buildTextNodeDataFromContent,
@@ -2894,27 +2895,27 @@ const CanvasInner: React.FC = () => {
               maxHeight: spawnPickerPos.maxHeight,
             }}
           >
-            <div className="otv-spawn-picker-search">
-              <input
-                ref={spawnSearchInputRef}
-                type="text"
-                value={spawnQuery}
-                onChange={(e) => setSpawnQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && filteredSpawnNodes.length > 0) {
-                    e.preventDefault();
-                    addNode(filteredSpawnNodes[0].type, {
-                      position: { x: spawnPicker.flowX, y: spawnPicker.flowY },
-                    });
-                    setSpawnPicker(null);
-                  }
-                }}
-                placeholder={isZh ? '添加节点' : 'Add node'}
-                aria-label={isZh ? '搜索节点' : 'Search nodes'}
-                data-testid="canvas-spawn-search"
-              />
-              <RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />
-            </div>
+            <Input
+              ref={spawnSearchInputRef}
+              type="text"
+              size="default"
+              className="otv-spawn-picker-search"
+              value={spawnQuery}
+              onChange={(e) => setSpawnQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && filteredSpawnNodes.length > 0) {
+                  e.preventDefault();
+                  addNode(filteredSpawnNodes[0].type, {
+                    position: { x: spawnPicker.flowX, y: spawnPicker.flowY },
+                  });
+                  setSpawnPicker(null);
+                }
+              }}
+              placeholder={isZh ? '添加节点' : 'Add node'}
+              aria-label={isZh ? '搜索节点' : 'Search nodes'}
+              data-testid="canvas-spawn-search"
+              suffix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
+            />
 
             <div className="otv-spawn-picker-list">
               {filteredSpawnNodes.length > 0 ? (

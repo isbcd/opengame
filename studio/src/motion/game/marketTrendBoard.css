@@ -61,12 +61,10 @@
 .om-trend-board-search {
   display: inline-flex;
   align-items: center;
-  gap: var(--motion-space-6);
   height: var(--motion-control);
   min-height: var(--motion-control);
   width: 248px;
   max-width: 100%;
-  padding: 0 var(--motion-space-10);
   border: 0;
   border-radius: var(--motion-radius-lg);
   background: var(--motion-inset);

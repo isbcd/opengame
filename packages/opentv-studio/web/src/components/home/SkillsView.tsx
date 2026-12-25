@@ -9,7 +9,8 @@ import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
+import { Modal } from 'open-design-ui/modal';
 import { useNavigate } from 'react-router';
 import {
   isSkillTextFilePath,
@@ -127,7 +128,6 @@ export function SkillsView() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Detail modal
-  const detailDialogRef = useRef<HTMLDialogElement | null>(null);
   const detailReqSeqRef = useRef(0);
   const fileReqSeqRef = useRef(0);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -139,7 +139,6 @@ export function SkillsView() {
   const [rawMode, setRawMode] = useState(false);
 
   // Import modal
-  const importDialogRef = useRef<HTMLDialogElement | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importDir, setImportDir] = useState('');
   const [importCategory, setImportCategory] = useState<SkillCategory>('workflow-ops');
@@ -150,20 +149,6 @@ export function SkillsView() {
       void refreshSkills();
     }
   }, [skillsLoaded, skillsLoading, skillsError, refreshSkills]);
-
-  useEffect(() => {
-    const el = detailDialogRef.current;
-    if (!el) return;
-    if (detailOpen && !el.open) el.showModal();
-    else if (!detailOpen && el.open) el.close();
-  }, [detailOpen]);
-
-  useEffect(() => {
-    const el = importDialogRef.current;
-    if (!el) return;
-    if (importOpen && !el.open) el.showModal();
-    else if (!importOpen && el.open) el.close();
-  }, [importOpen]);
 
   const filteredSkills = useMemo(() => {
     const activeGroup = FILTER_GROUPS.find((g) => g.id === group);
@@ -334,28 +319,28 @@ export function SkillsView() {
       <header className="otv-skills-header">
         <h1 className="otv-skills-title">{t.app.skills}</h1>
         <div className="otv-skills-actions">
-          <div className="otv-skills-search">
-            <RiSearchLine size={14} aria-hidden="true" />
-            <input
-              type="text"
-              className="otv-skills-search-input"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={isZh ? '搜索技能' : 'Search skills'}
-              aria-label={isZh ? '搜索技能' : 'Search skills'}
-              data-testid="skills-search-input"
-            />
-            {search && (
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="xs"
-                aria-label={isZh ? '清除搜索' : 'Clear search'}
-                icon={<RiCloseLine size={12} aria-hidden="true" />}
-                onClick={() => setSearch('')}
-              />
-            )}
-          </div>
+          <Input
+            type="text"
+            className="otv-skills-search"
+            prefix={<RiSearchLine size={14} aria-hidden="true" />}
+            suffix={
+              search ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-label={isZh ? '清除搜索' : 'Clear search'}
+                  icon={<RiCloseLine size={12} aria-hidden="true" />}
+                  onClick={() => setSearch('')}
+                />
+              ) : undefined
+            }
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={isZh ? '搜索技能' : 'Search skills'}
+            aria-label={isZh ? '搜索技能' : 'Search skills'}
+            data-testid="skills-search-input"
+          />
 
           {standalone ? (
             <>
@@ -371,7 +356,7 @@ export function SkillsView() {
               <Dropdown>
                 <DropdownTrigger
                   render={
-                    <IconButton
+                    <Button
                       type="button"
                       variant="ghost"
                       size="md"
@@ -402,7 +387,7 @@ export function SkillsView() {
               </Dropdown>
             </>
           ) : (
-            <IconButton
+            <Button
               type="button"
               variant="ghost"
               size="md"
@@ -551,29 +536,21 @@ export function SkillsView() {
       )}
 
       {/* Detail Dialog */}
-      <dialog
-        ref={detailDialogRef}
-        className="otv-skills-dialog"
-        aria-labelledby="skill-detail-dialog-title"
-        data-testid="skill-detail-modal"
-        onClose={closeDetail}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) closeDetail();
-        }}
-      >
-        <div className="otv-skills-dialog-header">
+      <Modal
+        open={detailOpen}
+        title={(
           <span className="otv-skills-dialog-header-title">
             {detailSkill ? (isZh ? detailSkill.titleZh : detailSkill.titleEn) : ''}
           </span>
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label={isZh ? '关闭' : 'Close'}
-            icon={<RiCloseLine size={16} aria-hidden="true" />}
-            onClick={closeDetail}
-          />
-        </div>
+        )}
+        labels={{ close: t.app.close }}
+        footer={null}
+        className="otv-od-modal-flex otv-skills-dialog"
+        onOpenChange={(open) => {
+          if (!open) closeDetail();
+        }}
+      >
+        <div className="otv-skills-dialog-shell" data-testid="skill-detail-modal">
 
         {detailLoading && !detailSkill ? (
           <div className="otv-skills-loading" id="skill-detail-dialog-title">
@@ -663,7 +640,7 @@ export function SkillsView() {
                         <p className="otv-skills-starter-text">
                           {isZh ? detailSkill.starterPromptZh : detailSkill.starterPromptEn}
                         </p>
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="xs"
@@ -738,7 +715,7 @@ export function SkillsView() {
                         </Button>
                       </div>
                       <div className="otv-skills-detail-tab-tools">
-                        <IconButton
+                        <Button
                           type="button"
                           variant="ghost"
                           size="xs"
@@ -828,7 +805,7 @@ export function SkillsView() {
                       <Dropdown>
                         <DropdownTrigger
                           render={
-                            <IconButton
+                            <Button
                               type="button"
                               variant="secondary"
                               size="lg"
@@ -839,7 +816,7 @@ export function SkillsView() {
                           }
                         />
                         <DropdownContent
-                          container={detailDialogRef}
+                          container={portalContainer}
                           placement="bottom-end"
                           positionerClassName="otv-od-positioner"
                         >
@@ -891,31 +868,53 @@ export function SkillsView() {
             </div>
           )
         )}
-      </dialog>
+        </div>
+      </Modal>
 
       {/* Import Dialog */}
       {standalone && (
-        <dialog
-          ref={importDialogRef}
-          className="otv-skills-dialog otv-skills-dialog--sm"
-          aria-labelledby="skill-import-dialog-title"
-          onClose={() => setImportOpen(false)}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setImportOpen(false);
+        <Modal
+          open={importOpen}
+          size="md"
+          title={<span id="skill-import-dialog-title">{isZh ? '导入本地技能' : 'Import local skill'}</span>}
+          confirmLoading={importing}
+          labels={{ close: t.app.close }}
+          className="otv-skills-import-modal"
+          onOpenChange={(open) => {
+            if (!open && !importing) setImportOpen(false);
           }}
+          footer={(
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={importing}
+                onClick={() => setImportOpen(false)}
+              >
+                {isZh ? '取消' : 'Cancel'}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                disabled={!importDir.trim()}
+                loading={importing}
+                onClick={() => void handleImportSubmit()}
+              >
+                {isZh ? '导入' : 'Import'}
+              </Button>
+            </>
+          )}
         >
           <div className="otv-skills-import-body">
-            <h2 className="otv-skills-import-title" id="skill-import-dialog-title">
-              {isZh ? '导入本地技能' : 'Import local skill'}
-            </h2>
             <div className="otv-skills-field">
               <label className="otv-skills-field-label" htmlFor="skill-import-dir">
                 {isZh ? '包含 SKILL.md 的目录绝对路径' : 'Absolute directory path containing SKILL.md'}
               </label>
-              <input
+              <Input
                 id="skill-import-dir"
                 type="text"
-                className="otv-input"
                 value={importDir}
                 onChange={(e) => setImportDir(e.target.value)}
                 placeholder="~/.agents/skills/my-skill"
@@ -931,28 +930,8 @@ export function SkillsView() {
                 onValueChange={(v) => setImportCategory(v as SkillCategory)}
               />
             </div>
-            <div className="otv-skills-import-footer">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setImportOpen(false)}
-              >
-                {isZh ? '取消' : 'Cancel'}
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                disabled={!importDir.trim()}
-                loading={importing}
-                onClick={() => void handleImportSubmit()}
-              >
-                {isZh ? '导入' : 'Import'}
-              </Button>
-            </div>
           </div>
-        </dialog>
+        </Modal>
       )}
     </div>
   );

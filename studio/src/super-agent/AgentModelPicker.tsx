@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
@@ -599,7 +599,7 @@ export function AgentModelPicker({
                           </span>
                         </Button>
                         <div className="om-sa-model-row-end">
-                          <IconButton
+                          <Button
                             variant="plain"
                             className="om-sa-model-fav-btn"
                             data-favorited={isFav || undefined}
@@ -610,8 +610,9 @@ export function AgentModelPicker({
                               event.stopPropagation();
                               toggleFavorite(choice.id, model.id);
                             }}
-                            icon={(isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />)}
-                          />
+                          >
+                            {isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />}
+                          </Button>
                           {isSelected && <RiCheckLine size={14} className="om-sa-model-check" />}
                         </div>
                       </div>
@@ -802,7 +803,7 @@ export function AgentModelPicker({
                                 </span>
                               </Button>
                               <div className="om-sa-model-row-end">
-                                <IconButton
+                                <Button
                                   variant="plain"
                                   className="om-sa-model-fav-btn"
                                   data-favorited={isFav || undefined}
@@ -813,8 +814,9 @@ export function AgentModelPicker({
                                     event.stopPropagation();
                                     toggleFavorite(choice.id, model.id);
                                   }}
-                                  icon={(isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />)}
-                                />
+                                >
+                                  {isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />}
+                                </Button>
                                 {isSelected && <RiCheckLine size={14} className="om-sa-model-check" />}
                               </div>
                             </div>

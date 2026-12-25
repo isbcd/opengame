@@ -4,7 +4,7 @@ import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
 import RiZoomInLine from 'open-design-ui/icons/zoom-in-line';
 import { DuplicateIcon } from '@/components/common/ToolIcons';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { getQueueCopy } from '@/i18n/video-orders';
 import { useAppStore } from '@/store/useAppStore';
 
@@ -85,7 +85,7 @@ export function NodeActions({ id, busy, queued = false, hovered, runDisabledReas
       onDoubleClick={e => e.stopPropagation()}
     >
       {actions.map(({ label, title, icon: Icon, click, disabled }) => (
-        <IconButton key={label} type="button" size="xs" variant="ghost"
+        <Button key={label} type="button" size="xs" variant="ghost"
           title={title ?? label} aria-label={label} icon={<Icon size={15} aria-hidden="true" />}
           disabled={disabled} onClick={() => void click()} />
       ))}

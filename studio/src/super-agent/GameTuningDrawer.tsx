@@ -4,7 +4,6 @@
  * or from an InlineTuningCard's "All params" action.
  */
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useMemo } from 'react';
 import type { GameTuningParam } from '../../../shared/game-tuning';
 import { useI18n } from '../i18n/I18n';
@@ -71,7 +70,7 @@ export function GameTuningDrawer({
           <span>{t('Tuning')}</span>
           <span className="om-sa-tune-count-pill">{state.values.length}</span>
         </div>
-        <IconButton size="xs"
+        <Button size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Close tuning drawer')}

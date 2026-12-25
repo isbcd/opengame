@@ -23,6 +23,7 @@ import RiWrenchLine from 'open-design-ui/icons/wrench-line';
 import { OverwriteConfigIcon } from '@/components/common/ToolIcons';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { ApiError, api, type McpCheckResponse, type McpClientConfig, type McpToolCategory } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
@@ -1536,21 +1537,19 @@ export function McpView() {
                 </TabsList>
               </Tabs>
 
-              <div className="otv-mcp-search-box">
-                <RiSearchLine size={13} className="otv-mcp-search-icon" aria-hidden="true" />
-                <input
-                  type="text"
-                  className="otv-input otv-mcp-search-input"
-                  value={toolSearch}
-                  onChange={(e) => setToolSearch(e.target.value)}
-                  placeholder={
-                    isZh
-                      ? '搜索工具或中文词（如 导出 / 画布 / 3D）'
-                      : 'Filter tools (doctor, import, stitch, 3d)...'
-                  }
-                  data-testid="mcp-tool-search"
-                />
-              </div>
+              <Input
+                type="text"
+                className="otv-mcp-search-box"
+                prefix={<RiSearchLine size={13} className="otv-subtle" aria-hidden="true" />}
+                value={toolSearch}
+                onChange={(e) => setToolSearch(e.target.value)}
+                placeholder={
+                  isZh
+                    ? '搜索工具或中文词（如 导出 / 画布 / 3D）'
+                    : 'Filter tools (doctor, import, stitch, 3d)...'
+                }
+                data-testid="mcp-tool-search"
+              />
             </div>
 
             {filteredTools.length === 0 ? (

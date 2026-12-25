@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { Modal } from 'open-design-ui/modal';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MotionEditorFrame, MotionStudioHost } from './MotionStudioHost';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -794,4 +795,10 @@ it('reserves a non-overlapping titlebar strip on Windows desktop while the app s
   } finally {
     window.__OPENMOTION_DESKTOP__ = prevDesktop;
   }
+});
+
+it('keeps top-level open-design-ui modals outside any parent Dialog.Root so modal backdrops mount', () => {
+  render(false, <Modal open title="Backdrop check" footer={null}>Modal body</Modal>);
+  expect(document.querySelector('[data-slot="modal-panel"]')).not.toBeNull();
+  expect(document.querySelector('[data-slot="modal-backdrop"]')).not.toBeNull();
 });

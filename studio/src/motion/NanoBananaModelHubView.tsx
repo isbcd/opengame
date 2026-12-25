@@ -2,6 +2,7 @@ import { aspectRatioLabel } from './showcaseAspectRatio';
 import './nanoBananaHub.css';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Slider } from 'open-design-ui/slider';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogBehavior } from '../components/ui/useDialogBehavior';
@@ -477,10 +478,12 @@ export function NanoBananaModelHubView({
                       <span>{t('Headline')}</span>
                       <small>{t('Editable')}</small>
                     </span>
-                    <input
+                    <Input
+                      size="large"
                       type="text"
                       value={brandTitle}
                       className="om-nb3-text-input"
+                      inputClassName="px-0"
                       onChange={event => setBrandTitle(event.target.value)}
                     />
                   </label>
@@ -622,21 +625,19 @@ export function NanoBananaModelHubView({
                 </Button>
               ))}
             </div>
-            <label className="om-nb3-search">
-              <span className="om-nb3-search-icon" aria-hidden="true">
-                <RiSearchLine size={14} />
-              </span>
-              <input
-                type="search"
-                className="om-nb3-search-input"
-                value={aestheticQuery}
-                placeholder={t('Search visual templates…')}
-                onChange={event => {
-                  setAestheticQuery(event.target.value);
-                  setAestheticLimit(INITIAL_AESTHETIC_VISIBLE);
-                }}
-              />
-            </label>
+            <Input
+              size="default"
+              type="search"
+              className="om-nb3-search rounded-full"
+              prefix={<RiSearchLine size={14} className="text-text-muted" />}
+              value={aestheticQuery}
+              placeholder={t('Search visual templates…')}
+              aria-label={t('Search visual templates')}
+              onChange={event => {
+                setAestheticQuery(event.target.value);
+                setAestheticLimit(INITIAL_AESTHETIC_VISIBLE);
+              }}
+            />
           </div>
 
           <div ref={masonryRef}>

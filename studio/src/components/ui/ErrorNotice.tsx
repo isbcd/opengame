@@ -1,5 +1,4 @@
 import { Alert } from 'open-design-ui/alert';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useState } from 'react';
 import { recordBrowserDiagnostic } from '../../motion/diagnostics';
@@ -45,14 +44,15 @@ export function ErrorNotice({ message, context = 'operation', compact = false, a
       <div className="motion-error-notice-row">
         <p className="motion-error-notice-summary" role="alert">{t(summary)}</p>
         {onDismiss && (
-          <IconButton
+          <Button
             variant="plain"
             type="button"
             className="motion-error-notice-close"
             aria-label={t('Dismiss error')}
             onClick={onDismiss}
-            icon={<RiCloseLine size={14} />}
-          />
+          >
+            <RiCloseLine size={14} />
+          </Button>
         )}
       </div>
       <div className="motion-error-notice-actions">

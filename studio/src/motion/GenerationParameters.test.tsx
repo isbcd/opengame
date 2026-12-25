@@ -43,9 +43,11 @@ it('uses the FLUX Schnell bounds in the quick output count', async () => {
     const trigger = [...container.querySelectorAll('button')].find(button => button.textContent === '×1')!;
     await act(async () => trigger.click());
     const count = document.querySelector<HTMLInputElement>('input[aria-label="Output count"]');
-    expect(count?.min).toBe('1');
-    expect(count?.max).toBe('4');
-    expect(count?.step).toBe('1');
+    const hiddenNumber = count?.closest('label')?.querySelector<HTMLInputElement>('input[type="number"]');
+    expect(count).not.toBeNull();
+    expect(hiddenNumber?.min).toBe('1');
+    expect(hiddenNumber?.max).toBe('4');
+    expect(hiddenNumber?.step).toBe('1');
   } finally {
     await act(async () => root.unmount());
     container.remove();

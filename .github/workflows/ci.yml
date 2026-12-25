@@ -23,8 +23,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    # Fork PRs use GitHub-hosted runners and still require repository approval for all external contributors.
+    runs-on: ubuntu-24.04
     timeout-minutes: 7
     outputs:
       daily_sdk: ${{ steps.daily.outputs.trusted }}
@@ -196,14 +196,12 @@ jobs:
     name: Source checks
     needs: policy
     if: needs.policy.outputs.full == 'true' || needs.policy.outputs.game_rules == 'true'
-    # Same-repository PRs into main, cloud/main, cloud/opendesign, cloud/opentv, the OpenDesign 2.0 integration branch, pilot/mfe, or a verified daily target, plus main/cloud/main pushes, may read the SDK archives during CI.
-    # Shared-site consolidation only: same-repository PRs whose base or head branch starts with feat/site-merge-, including PRs stacked on such branches, may read them too. Re-evaluate before merging back into main.
+    # Same-repository PRs and main/cloud/main pushes may read the SDK archives during CI.
     environment: &ci-environment
-      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'cloud/opendesign' || github.event.pull_request.base.ref == 'cloud/opentv' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || startsWith(github.event.pull_request.base.ref, 'feat/site-merge-') || startsWith(github.event.pull_request.head.ref, 'feat/site-merge-') || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
+      name: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
-    # Stays on GitHub-hosted ubuntu-24.04 until OD_CI_BLACKSMITH_WARP_ENABLED=true (after Warp allows Blacksmith egress).
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Record job start
         id: timing
@@ -217,7 +215,7 @@ jobs:
       - &warp-tarballs
         name: Fetch the two locked SDK tarballs
         id: warp
-        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'cloud/opendesign' || github.event.pull_request.base.ref == 'cloud/opentv' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || startsWith(github.event.pull_request.base.ref, 'feat/site-merge-') || startsWith(github.event.pull_request.head.ref, 'feat/site-merge-') || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
         shell: bash
         working-directory: ${{ runner.temp }}
@@ -312,7 +310,7 @@ jobs:
         env: &studio-env
           APP_TELEMETRY: '0'
           NODE_COMPILE_CACHE: ${{ runner.temp }}/studio-compile-cache
-          STUDIO_MAX_WORKERS: ${{ (vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && '7' || '3' }}
+          STUDIO_MAX_WORKERS: '3'
         run: |
           # Compose spends most of the smoke check waiting for container health.
           if [[ "${{ steps.image.outcome }}" == success ]]; then
@@ -394,6 +392,13 @@ jobs:
           wait "$p1" || status=1
           wait "$p2" || status=1
           exit "$status"
+      - name: Lint changed UI files against design system
+        if: github.event_name == 'pull_request' && needs.policy.outputs.full == 'true'
+        run: |
+          base="$(git rev-parse HEAD^1)"
+          npm run design:lint -- --base "$base" --head HEAD --github-annotations
+          npm --prefix packages/opentv-studio run lint:icons
+          npm --prefix packages/opentv-studio run lint:ui -- --base "$base" --head HEAD --github-annotations
       - name: Measure component adoption and detached styles
         if: needs.policy.outputs.full == 'true'
         env:
@@ -433,8 +438,8 @@ jobs:
     name: OpenTV cloud checks
     needs: policy
     if: needs.policy.outputs.opentv_only == 'true'
-    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    # Fork PRs use GitHub-hosted runners and still require repository approval for all external contributors.
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - name: Record job start
@@ -455,7 +460,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/opentv-npm-cache
-          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json') }}
+          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json', 'packages/opentv-studio/package-lock.json') }}
           restore-keys: opentv-npm-${{ runner.os }}-
       - name: Check OpenTV cloud service and web studio types and tests
         run: |
@@ -474,6 +479,13 @@ jobs:
           if [ -f packages/opentv-studio/tests/cloud-features-multicanvas.test.ts ]; then
             node --experimental-strip-types --test packages/opentv-studio/tests/cloud-features-multicanvas.test.ts
           fi
+      - name: Check OpenTV UI and icon lint
+        run: |
+          npm --prefix packages/opentv-studio ci --cache "$RUNNER_TEMP/opentv-npm-cache" --prefer-offline --no-fund --no-audit --ignore-scripts
+          npm --prefix packages/opentv-studio run lint:icons
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            npm --prefix packages/opentv-studio run lint:ui -- --base "$(git rev-parse HEAD^1)" --head HEAD --github-annotations
+          fi
       - name: Report job timing and warn on PR budget overruns
         if: always()
         env:
@@ -486,7 +498,7 @@ jobs:
     name: Game product contracts
     needs: policy
     if: needs.policy.outputs.full == 'true' && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe' && 12 || 5 }}
     environment: *ci-environment
     steps:
@@ -569,7 +581,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
     steps:
       - name: Record job start
@@ -611,7 +623,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime","runtime-core"]' || '["runtime","rendering","transcript","export"]') }}
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 40 }}
     defaults:
       run:
@@ -621,7 +633,7 @@ jobs:
       HYPERFRAMES_BROWSER_PATH: /usr/bin/google-chrome
       HYPERFRAMES_FFMPEG_PATH: /usr/bin/ffmpeg
       HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe
-      NODE_TEST_CONCURRENCY: ${{ (vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && '8' || '4' }}
+      NODE_TEST_CONCURRENCY: '4'
     steps:
       - name: Record job start
         id: timing
@@ -880,7 +892,7 @@ jobs:
     needs: policy
     if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main')))
     environment: *ci-environment
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
     services:
       postgres:
@@ -1015,7 +1027,7 @@ jobs:
     needs: policy
     if: needs.policy.outputs.full == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')
     environment: *ci-environment
-    runs-on: ${{ (vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
     steps:
       - name: Record job start
@@ -1099,8 +1111,8 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    # Fork PRs use GitHub-hosted runners and still require repository approval for all external contributors.
+    runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
       - name: Checkout tracked source for draft scan

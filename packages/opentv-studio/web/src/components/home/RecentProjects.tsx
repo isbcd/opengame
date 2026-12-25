@@ -4,7 +4,6 @@ import { Link } from 'react-router';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
 import RiArrowRightSLine from 'open-design-ui/icons/arrow-right-s-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import type { ProjectMetadata } from '@shared/types';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore } from '../../store/useAppStore';
@@ -12,10 +11,10 @@ import { useI18n } from '../../store/useI18n';
 import { ProjectCover, useProjectCovers } from './CardCover';
 
 export function RecentProjects({ projects }: { projects: ProjectMetadata[] }) {
-  const covers = useProjectCovers(projects);
   const recent = useMemo(() => [...projects]
     .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
     .slice(0, 8), [projects]);
+  const covers = useProjectCovers(projects, recent);
   return (
     <RecentProjectTrack items={recent.map(project => ({
       id: project.id,
@@ -127,12 +126,12 @@ export function RecentProjectTrack({ items, expanded, label }: {
         })}
       </div>
       {!expanded && edges.left && (
-        <IconButton type="button" variant="plain" className="otv-recent-arrow is-left"
-          aria-label={t.home.scrollLeft} icon={<RiArrowLeftSLine size={16} />} onClick={() => scroll(-1)} />
+        <Button type="button" variant="plain" className="otv-recent-arrow is-left"
+          aria-label={t.home.scrollLeft} onClick={() => scroll(-1)}><RiArrowLeftSLine size={16} /></Button>
       )}
       {!expanded && edges.right && (
-        <IconButton type="button" variant="plain" className="otv-recent-arrow is-right"
-          aria-label={t.home.scrollRight} icon={<RiArrowRightSLine size={16} />} onClick={() => scroll(1)} />
+        <Button type="button" variant="plain" className="otv-recent-arrow is-right"
+          aria-label={t.home.scrollRight} onClick={() => scroll(1)}><RiArrowRightSLine size={16} /></Button>
       )}
     </div>
   );

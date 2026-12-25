@@ -1,8 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n-context";
 import { useShareAuthSession } from "@/lib/share-auth-client";
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { Input } from "open-design-ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "open-design-ui/popover";
+import { useEffect, useRef, useState } from "react";
 import cardShellStyles from "./CardShell.module.css";
 import { CloseButton } from "./CloseButton";
 import styles from "./CopyCurrentLink.module.css";
@@ -21,9 +22,7 @@ export function CopyCurrentLink({
     session.isSuccess &&
     !session.isFetching &&
     session.data.authenticated === false;
-  const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDialogElement>(null);
   const address = useRef<HTMLInputElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
   const pending = useRef(false);
@@ -33,20 +32,28 @@ export function CopyCurrentLink({
   );
 
   useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => {
+      address.current?.focus();
+      address.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  useEffect(() => {
     if (state !== "copied" && state !== "failed") return;
-    if (
-      document.activeElement === document.body &&
-      panel.current?.matches(":popover-open")
-    ) {
+    if (open && document.activeElement === document.body) {
       copyButton.current?.focus();
     }
-  }, [state]);
+  }, [open, state]);
 
   useEffect(() => {
     if (!open) return;
-    const close = () => panel.current?.hidePopover();
-    // Native light-dismiss cannot observe clicks inside the opaque artifact.
-    // Focus entering its browsing context blurs the host; no frame access needed.
+    const close = () => {
+      setOpen(false);
+      setState("idle");
+    };
+    // Focus entering the opaque artifact frame blurs the host; dismiss cleanly.
     const frameFocus = () => {
       if (document.activeElement instanceof HTMLIFrameElement) close();
     };
@@ -58,18 +65,10 @@ export function CopyCurrentLink({
     };
   }, [open]);
 
-  function position() {
-    const button = trigger.current;
-    const popover = panel.current;
-    if (!button || !popover) return;
-    const anchor = button.getBoundingClientRect();
-    const rail = button
-      .closest("[data-share-comments-rail]")
-      ?.getBoundingClientRect();
-    // Chain-2 V5: rail top60/right12. VS2 has no specified open-panel
-    // position; anchor the same card below its existing 24px share control.
-    popover.style.left = `${Math.max(12, (rail && !floating ? rail.right - 12 : anchor.right) - 280)}px`;
-    popover.style.top = `${rail && !floating ? rail.top + 60 : anchor.bottom + 8}px`;
+  function closePopover() {
+    setOpen(false);
+    setState("idle");
+    queueMicrotask(() => trigger.current?.focus());
   }
 
   async function copy() {
@@ -87,93 +86,79 @@ export function CopyCurrentLink({
   }
 
   return (
-    <>
-      <IconButton
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setState("idle");
+      }}
+    >
+      <PopoverTrigger
         ref={trigger}
-        className={iconClassName}
-        aria-label={t("share.page.share")}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={id}
-        popoverTarget={id}
-        onClick={position}
+        render={
+          <IconButton
+            className={iconClassName}
+            aria-label={t("share.page.share")}
+            aria-haspopup="dialog"
+          />
+        }
       >
         <ShareIcon />
-      </IconButton>
-      {createPortal(
-        <dialog
-          ref={panel}
-          id={id}
-          popover="auto"
-          aria-label={t("share.page.shareLink")}
-          className={`${cardShellStyles.shell} ${styles.panel}`}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.preventDefault();
-            panel.current?.hidePopover();
-            queueMicrotask(() => trigger.current?.focus());
-          }}
-          onToggle={(event) => {
-            const expanded = event.newState === "open";
-            setOpen(expanded);
-            if (expanded) {
-              position();
-              address.current?.focus();
-              address.current?.select();
-            } else {
-              // Native light-dismiss only closes; restore its keyboard entry point.
-              trigger.current?.focus();
-            }
-          }}
-        >
-          <div className={styles.heading}>
-            <span>{t("share.page.shareLink")}</span>
-            <CloseButton
-              ariaLabel={t("share.page.closeShare")}
-              color="#a0a0a0"
-              onClick={() => {
-                panel.current?.hidePopover();
-                trigger.current?.focus();
-              }}
-            />
-          </div>
-          <input
-            ref={address}
-            className={styles.address}
-            aria-label={t("share.page.shareLink")}
-            readOnly
-            value={window.location.href}
-            onFocus={(event) => event.currentTarget.select()}
+      </PopoverTrigger>
+      <PopoverContent
+        arrow={false}
+        side="bottom"
+        align="end"
+        sideOffset={floating ? 8 : 14}
+        alignOffset={floating ? 0 : -34}
+        collisionPadding={12}
+        aria-label={t("share.page.shareLink")}
+        className={`${cardShellStyles.shell} ${styles.panel}`}
+      >
+        <div className={styles.heading}>
+          <span>{t("share.page.shareLink")}</span>
+          <CloseButton
+            ariaLabel={t("share.page.closeShare")}
+            color="var(--share-color-icon-faint)"
+            onClick={closePopover}
           />
-          <Button
-            ref={copyButton}
-            type="button"
-            variant="dark-pill"
-            className={styles.button}
-            disabled={state === "copying"}
-            onClick={copy}
-          >
-            {t(
-              state === "copying"
-                ? "share.page.copyingLink"
-                : "share.page.copyLink",
-            )}
-          </Button>
-          {showSignInHint ? (
-            <p className={styles.description}>
-              {t("share.page.shareDescription")}
-            </p>
-          ) : null}
-          <output className={styles.feedback}>
-            {state === "copied"
-              ? t("share.page.copiedLink")
-              : state === "failed"
-                ? t("share.page.copyFailed")
-                : null}
-          </output>
-        </dialog>,
-        document.body,
-      )}
-    </>
+        </div>
+        <Input
+          ref={address}
+          size="default"
+          className={styles.address}
+          aria-label={t("share.page.shareLink")}
+          readOnly
+          value={window.location.href}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        <Button
+          ref={copyButton}
+          type="button"
+          variant="dark-pill"
+          className={styles.button}
+          disabled={state === "copying"}
+          onClick={copy}
+        >
+          {t(
+            state === "copying"
+              ? "share.page.copyingLink"
+              : "share.page.copyLink",
+          )}
+        </Button>
+        {showSignInHint ? (
+          <p className={styles.description}>
+            {t("share.page.shareDescription")}
+          </p>
+        ) : null}
+        <output className={styles.feedback}>
+          {state === "copied"
+            ? t("share.page.copiedLink")
+            : state === "failed"
+              ? t("share.page.copyFailed")
+              : null}
+        </output>
+      </PopoverContent>
+    </Popover>
   );
 }

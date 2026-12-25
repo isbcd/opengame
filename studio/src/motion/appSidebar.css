@@ -772,6 +772,9 @@ button.om-app-brand {
   padding-block-start: 0;
   background-color: var(--workspace-canvas, var(--motion-bg));
 }
+.om-app-stage-body > .motion-workspace:has(> .motion-workspace-content:not([hidden]) .motion-project-editor) {
+  padding-block-start: var(--stage-inset, 0px);
+}
 /* Audio, assets and settings share the gallery surface, including the area behind the controls. */
 .motion-workspace:has(
   > .om-assets-host:not([hidden]),

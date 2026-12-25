@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import type { CreativeStudio, ExploreCommunity } from '../../../shared/studio-catalog';
 import { Popover } from '../components/ui/Popover';
@@ -38,7 +39,7 @@ export function CloudWorkspaceSearch(props: WorkspaceSearchProps) {
   return <Popover tooltip={onChoose ? undefined : t('Search workspace')} modal={false} open={open} onOpenChange={setOpen} align="end" aria-label={t('Search workspace')} className="om-selection-panel om-workspace-search"
     trigger={<Button onPointerEnter={warmResults} onFocus={warmResults} variant="plain" className={onChoose ? 'om-nav-item om-workspace-search-trigger' : 'om-nav-item om-workspace-search-trigger om-header-icon'} aria-label={t('Search workspace')}><RiSearchLine size={17} />{onChoose && t('Search workspace')}</Button>}>
     {open && <>
-      <label className="om-field"><RiSearchLine size={16} /><input autoFocus type="search" maxLength={180} value={input} onChange={event => { setInput(event.target.value); setOffset(0); }} placeholder={t('Search workspace')} aria-label={t('Search workspace')} /></label>
+      <Input autoFocus size="default" type="search" prefix={<RiSearchLine size={16} className="text-text-muted" />} maxLength={180} value={input} onChange={event => { setInput(event.target.value); setOffset(0); }} placeholder={t('Search workspace')} aria-label={t('Search workspace')} />
       <Suspense fallback={<Skeleton className="om-creative-model-skeleton" />}>
         <CloudWorkspaceSearchResults {...props} query={input.trim().toLocaleLowerCase()} offset={offset} setOffset={setOffset}
           onChoose={() => { setOpen(false); onChoose?.(); }} />

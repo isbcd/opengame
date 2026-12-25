@@ -11,7 +11,6 @@ import RiSettings3Line from 'open-design-ui/icons/settings-3-line';
 import RiShapesLine from 'open-design-ui/icons/shapes-line';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useAppStore, type DrawerKind } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { useElementViewed } from '@/tracking/useElementViewed';
@@ -122,7 +121,7 @@ export const LeftToolRail: React.FC = () => {
         </div>
 
         <div className="otv-rail-group otv-rail-group-bottom">
-          {!isCloud() && <IconButton
+          {!isCloud() && <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -135,7 +134,7 @@ export const LeftToolRail: React.FC = () => {
             }}
             data-testid="rail-settings-btn"
           />}
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -147,7 +146,7 @@ export const LeftToolRail: React.FC = () => {
               openModal('shortcuts');
             }}
           />
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"

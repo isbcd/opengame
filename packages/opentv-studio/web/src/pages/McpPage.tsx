@@ -8,6 +8,7 @@ import RiKey2Line from 'open-design-ui/icons/key-2-line';
 import RiPlugLine from 'open-design-ui/icons/plug-line';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import { remoteMcpPath, workspaceHeader } from '@shared/cloud-contracts';
 import { cloudScope, isCloud } from '../api/cloud';
 import { api, type CloudCredential } from '../api/client';
@@ -209,19 +210,9 @@ function RemoteMcpDetail({ projectId, projectName }: { projectId: string; projec
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-12)' }}>
             <span style={{ fontWeight: 600, fontSize: 'var(--od-text-body)' }}>{t.cloud.mcpPatTitle}</span>
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 'var(--od-space-6)',
-                fontSize: 'var(--od-text-caption)',
-                color: 'var(--otv-text-secondary)',
-                cursor: 'pointer',
-              }}
-            >
-              <input type="checkbox" checked={write} onChange={e => setWrite(e.target.checked)} />
+            <Checkbox checked={write} onChange={e => setWrite(e.target.checked)}>
               <span>{t.cloud.write}</span>
-            </label>
+            </Checkbox>
           </div>
           <Button
             type="button"

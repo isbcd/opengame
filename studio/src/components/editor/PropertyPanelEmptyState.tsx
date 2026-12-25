@@ -1,4 +1,3 @@
-import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { PanelEmptyState } from "../ui/PanelEmptyState";
 import { useEmptyPreview } from "../nle/useEmptyPreview";
@@ -91,14 +90,15 @@ function FlatMultiSelectState({
           <div className="mt-px font-mono text-[10px] text-panel-text-3">
             {t("shift-click to add or remove")}</div>
         </div>
-        <IconButton variant="plain"
+        <Button variant="plain"
           type="button"
           data-flat-multiselect-clear="true"
           aria-label={t("Clear selection")}
           onClick={onClearSelection}
           className="flex h-[26px] w-[26px] shrink-0 items-center justify-center text-panel-text-3"
-          icon={<RiCloseLine size={14} />}
-        />
+        >
+          <RiCloseLine size={14} />
+        </Button>
       </div>
       <div className="flex flex-col gap-1">
         {multiSelectedElements.map((element) => {

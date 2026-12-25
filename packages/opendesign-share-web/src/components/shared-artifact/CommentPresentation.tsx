@@ -1,4 +1,5 @@
 import { commentRowAccessibleName } from "@/lib/comment-row-accessibility";
+import { Button } from "open-design-ui/button";
 import { AuthorAvatar } from "./AuthorAvatar";
 import { ClampedText } from "./ClampedText";
 import styles from "./CommentPresentation.module.css";
@@ -39,8 +40,9 @@ export function CommentPresentation({
       data-selected={selected ? "" : undefined}
     >
       {onSelect ? (
-        <button
+        <Button
           type="button"
+          variant="plain"
           className={styles.rowAction}
           aria-label={commentRowAccessibleName(name, text, timestamp)}
           aria-pressed={selected}

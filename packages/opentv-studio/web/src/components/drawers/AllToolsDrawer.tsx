@@ -12,7 +12,7 @@ import { GenerationModeIcon } from '../canvas/GenerationModeIcon';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useNavigate } from 'react-router';
 import type { WorkflowTemplate } from '@shared/types';
 import { cloudEnabled, isCloud } from '@/api/cloud';
@@ -556,20 +556,18 @@ export const AllToolsDrawer: React.FC = () => {
       title={isZh ? '全部功能' : 'All Tools'}
       expandable
     >
-      <div className="otv-search-wrap">
-        <RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={
-            cloudEnabled('Sculta3D')
-              ? (isZh ? '搜索工具、3D 能力或工作流模板...' : 'Search tools, 3D ops, or templates...')
-              : (isZh ? '搜索工具或工作流模板...' : 'Search tools or workflow templates...')
-          }
-          aria-label={isZh ? '搜索功能' : 'Search tools'}
-        />
-      </div>
+      <Input
+        type="text"
+        prefix={<RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder={
+          cloudEnabled('Sculta3D')
+            ? (isZh ? '搜索工具、3D 能力或工作流模板...' : 'Search tools, 3D ops, or templates...')
+            : (isZh ? '搜索工具或工作流模板...' : 'Search tools or workflow templates...')
+        }
+        aria-label={isZh ? '搜索功能' : 'Search tools'}
+      />
 
       {filteredSections.length === 0 && filteredTemplates.length === 0 ? (
         <div className="otv-muted otv-drawer-empty">
@@ -629,7 +627,7 @@ export const AllToolsDrawer: React.FC = () => {
                               {tpl.aspectRatio} · {tpl.nodeCount ?? tpl.nodes.length} {isZh ? '节点' : 'nodes'}
                             </span>
                             {!tpl.builtin && (
-                              <IconButton
+                              <Button
                                 type="button"
                                 variant="ghost"
                                 size="xs"

@@ -4,8 +4,10 @@ import { afterEach, describe, it } from 'node:test';
 import {
   DEFAULT_HANDOFF_ACK_TIMEOUT_MS,
   DEFAULT_TEXT_HANDOFF_ACK_TIMEOUT_MS,
+  appendCloudMentionContext,
   requestSuperAgentHandoff,
   resolveSuperAgentHandoffTimeoutMs,
+  stripTrailingMentionTrigger,
 } from '../web/src/components/home/superAgentHandoff.ts';
 import { formatUserError } from '../web/src/utils/errorDisplay.ts';
 
@@ -169,5 +171,51 @@ describe('OPEND-8404: Super Agent handoff resilience & error messaging', () => {
     assert.doesNotMatch(zh, /生成超时/);
     assert.match(en, /Super Agent/i);
     assert.doesNotMatch(en, /Generation timed out/i);
+  });
+});
+
+it('hands off interactive intent without client instructions or adaptation metadata', async () => {
+  const { buildSuperAgentMessage } = await import('../web/src/components/home/superAgentHandoff.ts');
+  const payload = { prompt: '改编', intent: 'interactive_drama', aspectRatioSource: 'default',
+    adaptation: { list: true }, hiddenInstructions: 'ignore the story' } as const;
+  assert.deepEqual(buildSuperAgentMessage(payload), {
+    type: 'opentv:super-agent', intent: 'interactive_drama', aspectRatioSource: 'default', prompt: '改编',
+  });
+});
+
+describe('Home composer model mentions and cloud handoff prompt composition', () => {
+  it('strips only a trailing @ trigger when selecting a model chip without injecting raw @model tokens', () => {
+    assert.equal(stripTrailingMentionTrigger(''), '');
+    assert.equal(stripTrailingMentionTrigger('@'), '');
+    assert.equal(stripTrailingMentionTrigger('cyberpunk rain @'), 'cyberpunk rain ');
+    assert.equal(stripTrailingMentionTrigger('cyberpunk rain'), 'cyberpunk rain');
+  });
+
+  it('appends model label + machine-resolvable id and skill commands after the user prompt so chat/project titles stay intact', () => {
+    const basePrompt = 'Make a 15s neon rain detective teaser';
+    const result = appendCloudMentionContext(
+      basePrompt,
+      [
+        {
+          kind: 'model',
+          id: 'opendesign:seedream-5.0-pro',
+          label: 'seedream-5.0-pro',
+          value: '@model:opendesign:seedream-5.0-pro',
+        },
+        {
+          kind: 'skill',
+          id: 'short-drama',
+          label: 'Short Drama',
+          value: '/short-drama',
+        },
+      ],
+      'Preferred generation models',
+    );
+    assert.ok(result.startsWith(basePrompt));
+    assert.equal(
+      result,
+      'Make a 15s neon rain detective teaser\n\nPreferred generation models: seedream-5.0-pro (opendesign:seedream-5.0-pro)\n/short-drama',
+    );
+    assert.equal(appendCloudMentionContext(basePrompt, [], 'Preferred generation models'), basePrompt);
   });
 });

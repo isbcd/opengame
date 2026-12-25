@@ -223,6 +223,20 @@
 :root[data-motion-ui] [data-slot="modal-panel"][data-odui-component="modal"] {
   z-index: 151;
 }
+/* Flex-column Studio dialogs rely on inner scroll regions; let Modal's body wrapper shrink so footers never clip. */
+:root[data-motion-ui] :is(
+  .od-wa-dialog-popup,
+  .om-project-manager-dialog,
+  .om-studio-product-dialog,
+  .om-scenario-history-dialog,
+  .om-scenario-picker-dialog
+)[data-odui-component="modal"] > div:not([data-slot="modal-footer"]) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 :root[data-motion-ui] :is(dialog, [role="dialog"], [role="alertdialog"]):not(.hf-floating-motion):not(.motion-sidebar-drawer) {
   opacity: 1;
   scale: 1;

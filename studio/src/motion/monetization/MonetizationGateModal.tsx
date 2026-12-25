@@ -35,6 +35,7 @@ import {
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
+  requiredPlanForResolution,
   resolveWorkspaceBillingNotice,
   useMonetizationGate,
   type MonetizationGateKind,
@@ -74,13 +75,6 @@ function parseBalanceNumber(balance: string | null | undefined): number | null {
   if (typeof balance !== 'string' || balance.trim() === '') return null;
   const num = Number(balance);
   return Number.isFinite(num) ? num : null;
-}
-function requiredPlanForResolution(resolutionLabel?: string, explicit?: MonetizationGateRequest['requiredPlan']): 'pro' | 'max' | 'ultra' {
-  if (explicit === 'ultra' || explicit === 'max' || explicit === 'pro') return explicit;
-  const normalized = resolutionLabel?.trim().toLowerCase() ?? '';
-  if (normalized === '8k') return 'ultra';
-  if (normalized === '4k' || normalized === '2160p') return 'max';
-  return 'pro';
 }
 
 function hasEntitlementImproved(

@@ -1,4 +1,4 @@
-import { IconButton } from 'open-design-ui/icon-button';
+import { Button } from 'open-design-ui/button';
 import { useFileManagerContextOptional } from '../../contexts/FileManagerContext';
 import { AssetPreviewDialog } from "./AssetPreviewDialog";
 import { useI18n } from "../../i18n/I18n";
@@ -146,15 +146,16 @@ export function AssetPreviewOverlay({ modal = false, onOpen }: { modal?: boolean
         onClick={(e) => e.stopPropagation()}
       >
         {/* Close button */}
-        <IconButton variant="plain"
+        <Button variant="plain"
           className="absolute top-2 right-2 w-6 h-6 rounded-full bg-raised hover:bg-press text-text-2 hover:text-text-0 flex items-center justify-center transition-colors z-10"
           onClick={(e) => {
             e.stopPropagation();
             clearPreviewAsset();
           }}
           aria-label={t("Close preview")}
-          icon={<RiCloseLine size={14} />}
-        />
+        >
+          <RiCloseLine size={14} />
+        </Button>
 
         <AssetPreviewMedia kind={resolveAssetKind(previewAsset)} serveUrl={serveUrl} name={name} />
 

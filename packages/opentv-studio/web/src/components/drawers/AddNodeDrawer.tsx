@@ -11,7 +11,7 @@ import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiMegaphoneLine from 'open-design-ui/icons/megaphone-line';
 import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { isAgentExposedSnippet } from '@shared/subgraph-snippet';
 import type { NodeType } from '@shared/types';
 import { cloudEnabled } from '@/api/cloud';
@@ -223,9 +223,10 @@ export const AddNodeDrawer: React.FC = () => {
         </div>
 
         {customSnippets.length > 3 && (
-          <input
+          <Input
             type="search"
-            className="otv-input otv-drawer-snippet-search"
+            size="small"
+            className="otv-drawer-snippet-search"
             placeholder={isZh ? '搜索片段或技能…' : 'Search snippets…'}
             value={snippetQuery}
             onChange={(e) => setSnippetQuery(e.target.value)}
@@ -275,7 +276,7 @@ export const AddNodeDrawer: React.FC = () => {
                     </div>
                     <RiAddLine size={14} className="otv-subtle otv-menu-item-plus" aria-hidden="true" />
                   </Button>
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="xs"

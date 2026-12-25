@@ -112,13 +112,7 @@ import {
   integrationHost,
 } from '../../shared/integration.ts';
 import { loadLibrarySkills, skillNextStep } from '../../shared/library-skill-catalog.ts';
-import {
-  findAttachableMotionProject,
-  listAttachableMotionProjects,
-  motionAttachmentCatalog,
-  type AttachableMotionProjectVisibility,
-  type MotionAttachmentCatalogSource,
-} from '../services/motion-attachment-catalog.ts';
+import { motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../services/motion-attachment-catalog.ts';
 import { cloudPhase1Tools, cloudPhase1McpCapabilities } from '../../shared/cloud-phase1-tools.ts';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
@@ -152,6 +146,7 @@ import {
   templateLibraryPreview,
 } from '../../shared/workspace-url.ts';
 import { CLOUD_P1_FEATURES } from '../../shared/cloud-features.ts';
+import { createCloudBridgeMotionBindings } from '../services/motion-deliverables.ts';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { communityGames } from '../../shared/community-games.ts';
 import { gameGalleryPage, slimGameCardsForLocale } from '../../shared/game-gallery.ts';
@@ -669,10 +664,8 @@ interface CloudBridgeModule {
       skill(id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
       template(id: string): Promise<{ title: string } | null>;
     };
-    motionProjects?: {
-      find(workspaceId: string, projectId: string): Promise<{ title: string } | null>;
-      list?(workspaceId: string, visibility?: AttachableMotionProjectVisibility): Promise<Array<{ id: string; title: string; templateId?: string }>>;
-    };
+    resolveMotionDeliverableMeta?: ReturnType<typeof createCloudBridgeMotionBindings>['resolveMotionDeliverableMeta'];
+    motionProjects?: ReturnType<typeof createCloudBridgeMotionBindings>['motionProjects'];
     library?: CloudLibraryBridge;
     scenarios?: ScenarioStoresByOwner;
     trackingHooks?: CloudTrackingBridgeHooks;
@@ -893,12 +886,8 @@ export function loadCloudBridge(config: Pick<AppConfig,
             trailerServices: delegatedCloudTrailerServices,
             // Which projects each conversation may read or write; game tools of a Pilot turn check it (OPEND-6489).
             projects: createPgChatProjectStores(db),
-            // Attached Motion projects are listed and checked against the workspace's projects (OPEND-6673, OPEND-6781).
-            motionProjects: {
-              find: (workspaceId: string, projectId: string) => findAttachableMotionProject(db, workspaceId, projectId),
-              list: (workspaceId: string, visibility?: AttachableMotionProjectVisibility) =>
-                listAttachableMotionProjects(db, workspaceId, visibility),
-            },
+            // Attached Motion projects and deliverable metadata bindings (OPEND-6673, OPEND-6781, OPEND-9036).
+            ...createCloudBridgeMotionBindings(db),
           }
         : {}),
       ...(externalOpenDesignConfigured(config)
@@ -2091,7 +2080,7 @@ export function createMcpDomainPorts(deps: {
         };
         let exportJob: Record<string, unknown> | undefined;
         if (typeof args.exportJobId === 'string') {
-          const job = await deps.exports.getExport(auth, args.exportJobId);
+          const job = await deps.exports.getExport(auth, args.exportJobId, { projectId });
           let downloadUrl: string | undefined;
           if (job.state === 'completed') {
             const presigned = await deps.exports

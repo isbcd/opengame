@@ -14,7 +14,6 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import type { GameCard } from '../../../../shared/game-contract';
 import { MenuPanel } from '../../components/ui/MenuPanel';
@@ -1324,13 +1323,14 @@ export function GameFeedStage({
           >
             <div className="om-gf-info-head">
               <h3 className="om-gf-info-title">{localizedTitle}</h3>
-              <IconButton
+              <Button
                 variant="plain"
                 className="om-gf-info-close"
                 aria-label={t('Close')}
                 onClick={() => setInfoOpen(false)}
-                icon={<RiCloseLine size={14} />}
-              />
+              >
+                <RiCloseLine size={14} />
+              </Button>
             </div>
 
             <div className="om-gf-info-badges">
@@ -1373,14 +1373,15 @@ export function GameFeedStage({
               </div>
             ) : (
               <div className="om-gf-audio-row">
-                <IconButton
+                <Button
                   variant="plain"
                   className="om-gf-audio-mute"
                   aria-label={t(audioPref.muted ? 'Unmute' : 'Mute')}
                   aria-pressed={audioPref.muted}
                   onClick={toggleMute}
-                  icon={<RemixIcon name={audioIcon} size={15} />}
-                />
+                >
+                  <RemixIcon name={audioIcon} size={15} />
+                </Button>
                 <Slider
                   label={t('Audio volume')}
                   className="om-gf-audio-slider"
@@ -1457,39 +1458,42 @@ export function GameFeedStage({
         <div className="om-gf-nav-group">
           <div className="om-gf-rail-item" data-action="previous">
             <Tooltip label={`${t('Previous game')} (Alt+↑)`} side="left">
-              <IconButton
+              <Button
                 variant="plain"
                 className="om-gf-action-btn"
                 aria-label={t('Previous game')}
                 disabled={!canGoPrevious}
                 onClick={triggerPrevious}
-                icon={<RiArrowDownSLine size={18} className="om-gf-chevron-up" />}
-              />
+              >
+                <RiArrowDownSLine size={18} className="om-gf-chevron-up" />
+              </Button>
             </Tooltip>
           </div>
 
           <div className="om-gf-rail-item" data-action="next">
             <Tooltip label={`${t('Next game')} (Alt+↓)`} side="left">
-              <IconButton
+              <Button
                 variant="plain"
                 className="om-gf-action-btn"
                 aria-label={t('Next game')}
                 onClick={triggerNext}
-                icon={<RiArrowDownSLine size={18} />}
-              />
+              >
+                <RiArrowDownSLine size={18} />
+              </Button>
             </Tooltip>
           </div>
 
           {onSurpriseMe && (
             <div className="om-gf-rail-item" data-action="surprise">
               <Tooltip label={t('Surprise me', undefined, 'game')} side="left">
-                <IconButton
+                <Button
                   variant="plain"
                   className="om-gf-action-btn"
                   aria-label={t('Surprise me', undefined, 'game')}
                   onClick={onSurpriseMe}
-                  icon={<RiGamepadLine size={18} />}
-                />
+                >
+                  <RiGamepadLine size={18} />
+                </Button>
               </Tooltip>
             </div>
           )}
@@ -1581,13 +1585,14 @@ export function GameFeedStage({
             <div className="om-gf-rail-item" data-action="share">
               {shareControl ?? (
                 <Tooltip label={t('Share')} side="left">
-                  <IconButton
+                  <Button
                     variant="plain"
                     className="om-gf-action-btn"
                     aria-label={t('Share')}
                     onClick={onShare}
-                    icon={<RiShareForwardLine size={17} />}
-                  />
+                  >
+                    <RiShareForwardLine size={17} />
+                  </Button>
                 </Tooltip>
               )}
               <span className="om-gf-rail-label">{t('Share')}</span>
@@ -1606,14 +1611,15 @@ export function GameFeedStage({
               renderPanel={<MenuPanel data-menu-layout="custom" />}
               className="motion-positioned-menu om-gf-more-popover"
               trigger={
-                <IconButton
+                <Button
                   variant="plain"
                   className="om-gf-action-btn"
                   data-active={moreOpen || undefined}
                   aria-label={t('More actions')}
                   aria-expanded={moreOpen}
-                  icon={<RiMoreLine size={18} />}
-                />
+                >
+                  <RiMoreLine size={18} />
+                </Button>
               }
             >
               <div className="om-gf-more-menu" role="menu" aria-label={t('More actions')}>
@@ -1624,14 +1630,15 @@ export function GameFeedStage({
                   </div>
                 ) : (
                   <div className="om-gf-audio-row">
-                    <IconButton
+                    <Button
                       variant="plain"
                       className="om-gf-audio-mute"
                       aria-label={t(audioPref.muted ? 'Unmute' : 'Mute')}
                       aria-pressed={audioPref.muted}
                       onClick={toggleMute}
-                      icon={<RemixIcon name={audioIcon} size={15} />}
-                    />
+                    >
+                      <RemixIcon name={audioIcon} size={15} />
+                    </Button>
                     <Slider
                       label={t('Audio volume')}
                       className="om-gf-audio-slider"

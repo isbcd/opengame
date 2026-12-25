@@ -53,16 +53,9 @@
 }
 
 .otv-sb-search-box {
-  display: flex;
-  align-items: center;
-  gap: var(--od-space-6);
-  height: 28px;
-  padding: 0 var(--od-space-8);
-  border-radius: var(--otv-radius-sm);
-  background: var(--otv-surface-2);
-  border: 1px solid transparent;
   width: min(220px, 34vw);
-  transition: border-color 120ms ease, background 120ms ease;
+  background: var(--otv-surface-2);
+  border-color: transparent;
 }
 
 .otv-sb-search-box:focus-within {
@@ -70,18 +63,12 @@
   border-color: var(--otv-focus);
 }
 
-.otv-sb-search-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--otv-text-1);
-  font-size: var(--od-text-xs);
+.otv-sb-search-box [data-slot='input-prefix'] {
+  padding-left: var(--od-space-8);
 }
 
-.otv-sb-search-input::placeholder {
-  color: var(--otv-text-3);
+.otv-sb-search-box [data-slot='input-suffix'] {
+  padding-right: var(--od-space-4);
 }
 
 /* ==================== Overview Mode (2-Column Browser) ==================== */
@@ -210,25 +197,27 @@
   max-width: 300px;
   width: 100%;
   height: 30px;
-  padding: 0 var(--od-space-4);
   border: 0;
   border-bottom: 1px solid transparent;
   border-radius: 0;
   background: transparent;
-  color: var(--otv-text-1);
-  font-size: var(--od-text-md);
-  font-weight: 600;
-  outline: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  box-shadow: none;
 }
 
 .otv-sb-detail-title-input:hover {
   border-bottom-color: var(--otv-border);
 }
 
-.otv-sb-detail-title-input:focus {
+.otv-sb-detail-title-input:focus-within {
   border-bottom-color: var(--otv-focus);
+  box-shadow: none;
+}
+
+.otv-sb-detail-title-field {
+  padding: 0 var(--od-space-4);
+  color: var(--otv-text-1);
+  font-size: var(--od-text-md);
+  font-weight: 600;
 }
 
 .otv-sb-detail-title-text {

@@ -153,7 +153,8 @@
     "Session expired — sign in to publish": "登录已过期，请重新登录后发布",
     "Session expired": "登录已过期",
     "Sign in & resume": "登录并继续",
-    "Action needed": "需要处理"
+    "Action needed": "需要处理",
+    "Upgrade to {plan} to unlock {res}": "升级 {plan} 解锁 {res}"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -309,7 +310,8 @@
     "Session expired — sign in to publish": "セッションの有効期限が切れました。公開するにはサインインしてください",
     "Session expired": "セッション期限切れ",
     "Sign in & resume": "サインインして続行",
-    "Action needed": "対応が必要"
+    "Action needed": "対応が必要",
+    "Upgrade to {plan} to unlock {res}": "{plan} にアップグレードして {res} を解放"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -465,7 +467,8 @@
     "Session expired — sign in to publish": "세션이 만료되었습니다. 게시하려면 로그인하세요",
     "Session expired": "세션 만료됨",
     "Sign in & resume": "로그인 후 계속",
-    "Action needed": "조치 필요"
+    "Action needed": "조치 필요",
+    "Upgrade to {plan} to unlock {res}": "{plan}로 업그레이드하여 {res} 잠금 해제"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -621,7 +624,8 @@
     "Session expired — sign in to publish": "Sitzung abgelaufen — zum Veröffentlichen anmelden",
     "Session expired": "Sitzung abgelaufen",
     "Sign in & resume": "Anmelden & fortfahren",
-    "Action needed": "Aktion erforderlich"
+    "Action needed": "Aktion erforderlich",
+    "Upgrade to {plan} to unlock {res}": "Auf {plan} upgraden, um {res} freizuschalten"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -777,7 +781,8 @@
     "Session expired — sign in to publish": "Session expirée — connectez-vous pour publier",
     "Session expired": "Session expirée",
     "Sign in & resume": "Se connecter et reprendre",
-    "Action needed": "Action requise"
+    "Action needed": "Action requise",
+    "Upgrade to {plan} to unlock {res}": "Passez à {plan} pour débloquer {res}"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -933,7 +938,8 @@
     "Session expired — sign in to publish": "Сеанс истёк — войдите для публикации",
     "Session expired": "Сеанс истёк",
     "Sign in & resume": "Войти и продолжить",
-    "Action needed": "Требуется действие"
+    "Action needed": "Требуется действие",
+    "Upgrade to {plan} to unlock {res}": "Перейдите на {plan}, чтобы открыть {res}"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -1089,7 +1095,8 @@
     "Session expired — sign in to publish": "Sesión caducada: inicia sesión para publicar",
     "Session expired": "Sesión caducada",
     "Sign in & resume": "Iniciar sesión y continuar",
-    "Action needed": "Acción necesaria"
+    "Action needed": "Acción necesaria",
+    "Upgrade to {plan} to unlock {res}": "Actualiza a {plan} para desbloquear {res}"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -1245,7 +1252,8 @@
     "Session expired — sign in to publish": "Sessão expirada — entre para publicar",
     "Session expired": "Sessão expirada",
     "Sign in & resume": "Entrar e continuar",
-    "Action needed": "Ação necessária"
+    "Action needed": "Ação necessária",
+    "Upgrade to {plan} to unlock {res}": "Faça upgrade para o {plan} para desbloquear {res}"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1401,7 +1409,8 @@
     "Session expired — sign in to publish": "Sessione scaduta — accedi per pubblicare",
     "Session expired": "Sessione scaduta",
     "Sign in & resume": "Accedi e riprendi",
-    "Action needed": "Azione richiesta"
+    "Action needed": "Azione richiesta",
+    "Upgrade to {plan} to unlock {res}": "Passa a {plan} per sbloccare {res}"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1557,6 +1566,7 @@
     "Session expired — sign in to publish": "Oturum süresi doldu — yayınlamak için giriş yapın",
     "Session expired": "Oturum süresi doldu",
     "Sign in & resume": "Giriş yap ve devam et",
-    "Action needed": "İşlem gerekli"
+    "Action needed": "İşlem gerekli",
+    "Upgrade to {plan} to unlock {res}": "{res} kilidini açmak için {plan} planına yükseltin"
   }
 }

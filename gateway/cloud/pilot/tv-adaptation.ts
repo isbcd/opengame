@@ -2,6 +2,7 @@ import { VIDEO_EXT } from '../../../shared/asset-names.ts';
 import { isTvAdaptPlatformPage } from '../../../shared/tv-capabilities.ts';
 import { buildTvCanvasArtifactUrl } from '../../../shared/tv-studio-host.ts';
 import { detectIntentFromPrompt, normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent.ts';
+import { parseTvInteractiveSelection } from '../../../shared/tv-interactive-handoff.ts';
 import { parseTvAdaptationPreview, pendingTvAdaptation, TV_BACKGROUND_GUIDANCE, tvAdaptationGuidance, tvAdaptationSelection } from '../../../shared/tv-adaptation-handoff.ts';
 
 // A direct request has no launch payload. Supply routing guidance only, never
@@ -54,7 +55,7 @@ export function adaptationTurnGuidance(
   messages: readonly SuperAgentMessage[],
   current?: SuperAgentMessage,
 ) {
-  if (!current) return;
+  if (!current || parseTvInteractiveSelection(current.hiddenInstructions)) return;
   const selected = tvAdaptationGuidance(current.hiddenInstructions);
   if (selected) return selected;
   if (entryMode !== 'tv' && entryMode !== 'super-agent') return;

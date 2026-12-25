@@ -362,7 +362,7 @@ export function cloudApp(
   process.once('SIGTERM', () => presence.close());
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin, cloudMedia));
   app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
-  app.route(cloudPrefix + '/assets', assets(db, storage));
+  app.route(cloudPrefix + '/assets', assets(db, storage, { env }));
   app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia, shutdownSignal }));
   app.route(cloudPrefix + '/materials', materials(db));
   app.route(cloudPrefix + '/adapt', adaptRoutes);
@@ -373,6 +373,6 @@ export function cloudApp(
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
   app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin, cloudMedia));
   app.route(cloudPrefix, mcp(db, env, activeMonitor, tracedFetch));
-  app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch));
+  app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch, cloudMedia));
   return app;
 }

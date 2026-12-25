@@ -1,7 +1,6 @@
 import './assets.css';
 import './assetsLibraryPolish.css';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { Popover } from '@base-ui/react/popover';
 import { CreationEmblem, creationKinds } from './AssetCreationVisuals';
 import { Children, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type ReactNode } from 'react';
@@ -437,7 +436,7 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, car
         )}
       </span>
     )}
-  </Button>{game && !selectable && <Tooltip label={t('Open {title} in Game Studio', { title: game.title })}><IconButton size="sm" variant="plain" className="om-asset-game-link" aria-label={t('Open {title} in Game Studio', { title: game.title })} icon={<RiExternalLinkLine size={14} />} onClick={() => onOpenGame?.(game)} /></Tooltip>}{showCardMenu && cardActions && <AssetCardActionMenu asset={asset} isTrashed={isTrashed} cardActions={cardActions} triggerClassName="om-asset-card-menu-btn" />}</div>;
+  </Button>{game && !selectable && <Tooltip label={t('Open {title} in Game Studio', { title: game.title })}><Button size="sm" variant="plain" className="om-asset-game-link" aria-label={t('Open {title} in Game Studio', { title: game.title })} onClick={() => onOpenGame?.(game)}><RiExternalLinkLine size={14} /></Button></Tooltip>}{showCardMenu && cardActions && <AssetCardActionMenu asset={asset} isTrashed={isTrashed} cardActions={cardActions} triggerClassName="om-asset-card-menu-btn" />}</div>;
   };
 
   return <section data-compact={compact} aria-label={t('Asset library')}>

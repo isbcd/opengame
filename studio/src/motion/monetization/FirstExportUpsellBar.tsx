@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { planMediaEntitlement } from '../../../../shared/account-plan';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { CreativePage } from '../exploreTracking';
@@ -15,6 +14,7 @@ import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTr
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
 import { openBalanceGate } from './monetizationGateBus';
 import { RiCloseLine, RiSparklingLine } from 'open-design-ui/icons';
+import './monetizationGate.css';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
 const dismissedAccountsInMemory = new Set<string>();
@@ -205,7 +205,7 @@ export function FirstExportUpsellBar({
 
   return (
     <div
-      className={className}
+      className={['om-first-export-upsell-bar', className].filter(Boolean).join(' ')}
       role="status"
       data-testid="first-export-upsell-bar"
       style={{
@@ -217,7 +217,6 @@ export function FirstExportUpsellBar({
         padding: '8px 10px',
         marginTop: '8px',
         borderRadius: 'var(--motion-radius-lg, 10px)',
-        background: 'var(--motion-inset)',
         border: '1px solid var(--motion-border-subtle)',
       }}
     >
@@ -234,14 +233,15 @@ export function FirstExportUpsellBar({
           <RiSparklingLine size={13} />
           {t('Upgrade to Plus')}
         </Button>
-        <IconButton
+        <Button
           size="sm"
           variant="plain"
           type="button"
           aria-label={t('Dismiss')}
           onClick={handleDismiss}
-          icon={<RiCloseLine size={14} />}
-        />
+        >
+          <RiCloseLine size={14} />
+        </Button>
       </div>
     </div>
   );

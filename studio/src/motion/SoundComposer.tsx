@@ -15,7 +15,6 @@ import { FreePlanGenerationGate } from './EntitlementTouchpointCards';
 import { needsUnifiedCloudMediaUpgrade } from './imageMenuModels';
 import { getStudioRandomInspirations, pickNextRandomInspiration, resolvePromptStarterStudio } from '../super-agent/studioPromptStarters';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useId, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
   buildCapabilityParameters,
@@ -492,14 +491,15 @@ export function SoundComposer({
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const settingsButton = modelProvidersEnabled ? (
     <Tooltip label={t('Model providers')}>
-      <IconButton
+      <Button
         type="button"
         variant="plain"
         className="om-nav-item om-sound-reset-icon"
         aria-label={t('Model providers')}
         onClick={openModelSettings}
-        icon={<RiSettings3Line size={14} />}
-      />
+      >
+        <RiSettings3Line size={14} />
+      </Button>
     </Tooltip>
   ) : null;
 

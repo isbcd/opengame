@@ -1,7 +1,7 @@
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { type LibraryAsset } from '../../../shared/asset-library';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
@@ -1532,7 +1532,7 @@ export default function WorkspaceSearchResults({
           >
             <div className="om-command-header" data-searching={isSearching || undefined}>
               {isSearching ? <RiLoader4Line className={isSearching ? 'om-command-search-icon om-command-spin' : 'om-command-search-icon'} size={18} /> : <RiSearchLine className={isSearching ? 'om-command-search-icon om-command-spin' : 'om-command-search-icon'} size={18} />}
-              <input
+              <Input
                 ref={inputRef}
                 autoFocus
                 type="search"
@@ -1562,11 +1562,12 @@ export default function WorkspaceSearchResults({
                 }}
                 placeholder={t('Search templates, Super Agent chats, actions, files…')}
                 aria-label={t('Search workspace')}
-                className="om-command-input"
+                className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent shadow-none ring-0 focus-within:ring-0"
+                inputClassName="om-command-input px-0"
               />
               <div className="om-command-header-actions">
                 {input && (
-                  <IconButton
+                  <Button
                     type="button"
                     variant="ghost"
                     size="xs" className="size-ctl-sm"

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import type { NodeProps } from '@xyflow/react';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import { Button } from 'open-design-ui/button';
+import { Checkbox } from 'open-design-ui/checkbox';
 import type { AssetRef, CanvasNode, CanvasNodeData } from '@shared/types';
 import { api } from '@/api/client';
 import { cloudEnabled } from '@/api/cloud';
@@ -96,14 +97,13 @@ export const DirectorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
         }
       />
 
-      <label className="nodrag" style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-6)', fontSize: 'var(--od-text-xs)', cursor: 'pointer' }}>
-        <input
-          type="checkbox"
-          checked={nodeData.autoCreateWorkflow !== false}
-          onChange={(e) => updateNode(id, { autoCreateWorkflow: e.target.checked })}
-        />
+      <Checkbox
+        className="nodrag otv-director-auto-check"
+        checked={nodeData.autoCreateWorkflow !== false}
+        onChange={(e) => updateNode(id, { autoCreateWorkflow: e.target.checked })}
+      >
         <span className="otv-muted">{isZh ? '自动搭建分镜工作流，保留已有分支' : 'Build shot workflow and keep existing branches'}</span>
-      </label>
+      </Checkbox>
 
       {(upstreamText || upstreamRefImages.length > 0) && (
         <div className="otv-node-inputs-strip nodrag">

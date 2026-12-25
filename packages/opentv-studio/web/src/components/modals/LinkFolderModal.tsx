@@ -4,7 +4,7 @@ import { folder, getHost } from '../../host';
 import { useState } from 'react';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import { Button } from 'open-design-ui/button';
-import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
 import { confirmCanvasLeave, useAppStore } from '../../store/useAppStore';
@@ -63,7 +63,7 @@ export function LinkFolderModal() {
       <ConfirmDialogStyles />
         <div className="otv-modal-header">
             <ModalTitle className="otv-modal-title">{t.modals.linkFolderTitle}</ModalTitle>
-          <IconButton
+          <Button
             type="button"
             variant="ghost"
             size="xs"
@@ -80,10 +80,11 @@ export function LinkFolderModal() {
                 {locale === 'zh-CN' ? '本地文件夹绝对路径' : 'Absolute Folder Path'}
               </label>
               <div style={{ display: 'flex', gap: 'var(--od-space-8)' }}>
-                <input
-                  className="otv-input"
-                  style={{ flex: 1 }}
-                  id="folder-path" value={rootDir}
+                <Input
+                  size="default"
+                  className="flex-1"
+                  id="folder-path"
+                  value={rootDir}
                   onChange={(e) => setRootDir(e.target.value)}
                   placeholder="~/Projects/my-short-drama"
                   required
@@ -100,9 +101,10 @@ export function LinkFolderModal() {
               <label htmlFor="folder-name" className="otv-muted" style={{ fontSize: 'var(--od-text-sm)' }}>
                 {locale === 'zh-CN' ? '项目显示名称（可选）' : 'Project Name (optional)'}
               </label>
-              <input
-                className="otv-input"
-                id="folder-name" value={name}
+              <Input
+                size="default"
+                id="folder-name"
+                value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={locale === 'zh-CN' ? '默认使用文件夹名称' : 'Defaults to folder name'}
               />

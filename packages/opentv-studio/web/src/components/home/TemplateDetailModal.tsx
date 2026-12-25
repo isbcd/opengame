@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
-import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiExternalLinkLine from 'open-design-ui/icons/external-link-line';
 import RiEyeLine from 'open-design-ui/icons/eye-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
@@ -14,14 +13,15 @@ import RiPlayFill from 'open-design-ui/icons/play-fill';
 import RiShareLine from 'open-design-ui/icons/share-line';
 import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
-import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
+import { Button, buttonClasses, buttonIconSizes, buttonSizes } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
-import { IconButton, iconSizeStyles } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { Slider } from 'open-design-ui/slider';
 import { useHref } from 'react-router';
 import type { CanvasNode, TemplateBeat } from '@shared/types';
 import { streamPreviews } from '@/data/examplePreviews';
 import { useMediaScrubber } from '@/components/common/useMediaScrubber';
+import { api } from '../../api/client';
 import { productMediaUrl } from '../../api/transport';
 import { cloudEnabled } from '../../api/cloud';
 import {
@@ -539,7 +539,6 @@ export function TemplateDetailModal({
   const zh = locale === 'zh-CN';
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const coverImgRef = useRef<HTMLImageElement>(null);
@@ -570,16 +569,6 @@ export function TemplateDetailModal({
     closingViaActionRef.current = false;
     onClose();
   };
-
-  useEffect(() => {
-    const el = dialogRef.current;
-    if (!el) return;
-    if (item && !el.open) {
-      el.showModal();
-    } else if (!item && el.open) {
-      el.close();
-    }
-  }, [item]);
 
   useEffect(() => {
     return () => {
@@ -613,6 +602,29 @@ export function TemplateDetailModal({
     }
   }, [item]);
 
+  const [hydratedPreview, setHydratedPreview] = useState<{ id: string; nodes: CanvasNode[] } | null>(null);
+
+  useEffect(() => {
+    if (!item || (item.nodes && item.nodes.length > 0) || item.buildGraph || !item.hasBundle || !item.serverTemplateId) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const targetId = item.id;
+    void api
+      .getTemplatePreview(item.serverTemplateId, { locale, signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const nodes = (res.canvases ?? []).flatMap((canvas) => (Array.isArray(canvas.nodes) ? canvas.nodes : []));
+        if (nodes.length > 0) {
+          setHydratedPreview({ id: targetId, nodes });
+        }
+      })
+      .catch(() => {
+        // fail-open: fallback beats and creationPrompt remain available
+      });
+    return () => controller.abort();
+  }, [item, locale]);
+
   const mode: ResolvedTemplateMode = item ? resolveTemplateMode(item) : 'agent-remix';
   const hasWorkflow = mode === 'canvas' || mode === 'reference';
   const canOpenCanvas = mode === 'canvas';
@@ -621,9 +633,12 @@ export function TemplateDetailModal({
   const allPreviewNodes = useMemo<CanvasNode[]>(() => {
     if (!item) return [];
     if (item.nodes && item.nodes.length > 0) return item.nodes;
+    if (hydratedPreview && hydratedPreview.id === item.id && hydratedPreview.nodes.length > 0) {
+      return hydratedPreview.nodes;
+    }
     if (item.buildGraph) return item.buildGraph().nodes;
     return [];
-  }, [item]);
+  }, [item, hydratedPreview]);
 
   const previewNodes = useMemo<CanvasNode[]>(
     () => (showAllNodes ? allPreviewNodes : allPreviewNodes.slice(0, 10)),
@@ -652,8 +667,8 @@ export function TemplateDetailModal({
   }, [item, liveModels, previewNodes]);
 
   const resolvedPrompt = useMemo(
-    () => (item ? buildTemplateRemixPrompt(item, locale) : ''),
-    [item, locale],
+    () => (item ? buildTemplateRemixPrompt(allPreviewNodes.length > 0 && !item.nodes?.length ? { ...item, nodes: allPreviewNodes } : item, locale) : ''),
+    [item, allPreviewNodes, locale],
   );
 
   const locCopy = useMemo(
@@ -741,34 +756,21 @@ export function TemplateDetailModal({
   const showWorkflowNodes = shouldShowWorkflowNodes(previewNodes.length);
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="otv-tpl-dialog"
-      aria-labelledby="otv-tpl-dialog-title"
-      data-testid="template-detail-dialog"
-      onClose={handleDismiss}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) handleDismiss();
-      }}
-    >
+    <>
       <LazyStyle id="otv-template-detail-modal" css={templateDetailModalCss} />
-      {item && (
-        <>
-          <header className="otv-tpl-dialog-header">
-            <div className="otv-tpl-breadcrumb">
-              <span className="otv-tpl-breadcrumb-current" title={title}>{title}</span>
-            </div>
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="md"
-              aria-label={t.app.close}
-              icon={<RiCloseLine size={16} />}
-              onClick={handleDismiss}
-            />
-          </header>
-
-          <div ref={bodyRef} className="otv-tpl-dialog-body">
+      <Modal
+        open={Boolean(item)}
+        title={<span className="otv-tpl-breadcrumb-current" title={title}>{title}</span>}
+        labels={{ close: t.app.close }}
+        footer={null}
+        className="otv-od-modal-flex otv-tpl-dialog"
+        onOpenChange={(open) => {
+          if (!open) handleDismiss();
+        }}
+      >
+        {item && (
+          <div className="otv-tpl-dialog-shell" data-testid="template-detail-dialog">
+            <div ref={bodyRef} className="otv-tpl-dialog-body">
             <div className="otv-tpl-layout">
               <div className="otv-tpl-main">
                 <div
@@ -924,7 +926,7 @@ export function TemplateDetailModal({
                       )}
 
                       {!canOpenCanvas && (
-                        <IconButton
+                        <Button
                           type="button"
                           variant="secondary"
                           size="md"
@@ -938,7 +940,7 @@ export function TemplateDetailModal({
 
                       {item.sourceUrl && (
                         <a
-                          className={`${buttonClasses('secondary', iconSizeStyles.md)} otv-tpl-icon-link`}
+                          className={`${buttonClasses('secondary', buttonIconSizes.md)} otv-tpl-icon-link`}
                           href={item.sourceUrl}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -951,7 +953,7 @@ export function TemplateDetailModal({
                         </a>
                       )}
 
-                      <IconButton
+                      <Button
                         type="button"
                         variant="secondary"
                         size="lg"
@@ -1174,9 +1176,10 @@ export function TemplateDetailModal({
                 </div>
               </section>
             )}
+            </div>
           </div>
-        </>
-      )}
-    </dialog>
+        )}
+      </Modal>
+    </>
   );
 }
