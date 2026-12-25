@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../../../../../studio/src/icons/RemixIcons';
 import { getGameHost } from '../binding.ts';
 import { gameAccount } from '../account/index.ts';
 import { useAccountSummary } from '../account/runtime.ts';
+import { getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewed } from '../tracking/trackingV2.ts';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution.ts';
 import {
   claimGameExportUpsellSlot,
@@ -58,6 +59,7 @@ export function FirstExportUpsellBar({
   const [entryId] = useState(newCampaignEntryId);
   const [slotId] = useState(createGameExportUpsellSlotId);
   const [slotAllowed, setSlotAllowed] = useState(false);
+  const viewedRef = useRef(false);
 
   const targetTier = studioId === 'game' ? resolveGameExportUpsellTarget(account) : null;
   const hasTierOffer = Boolean(targetTier);
@@ -73,10 +75,45 @@ export function FirstExportUpsellBar({
     });
   }, [hasTierOffer, lifetime, slotId]);
 
+  const eligible = Boolean(targetTier && slotAllowed);
+
+  useEffect(() => {
+    if (!eligible || viewedRef.current) return;
+    viewedRef.current = true;
+    const page = getV2ActivePageContext();
+    trackV2ElementViewed(
+      {
+        page: page?.page ?? 'studio',
+        ...(page?.scene ? { scene: page.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: 'artifact_upgrade',
+        entry_id: entryId,
+      },
+      { studio: studioId, viewKey: `first_export_upsell_bar:${studioId}` },
+    );
+  }, [eligible, entryId, studioId]);
+
   if (!targetTier || !slotAllowed) return null;
 
   const copy = upsellCopyForTier(targetTier);
   const resolvedPlacementId = placementId ?? `cloud_web__artifact_ready__${studioId}__all__export_done_upsell`;
+
+  function handleDismiss() {
+    const page = getV2ActivePageContext();
+    trackV2ElementClicked(
+      {
+        page: page?.page ?? 'studio',
+        ...(page?.scene ? { scene: page.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        hook_id: 'artifact_upgrade',
+        entry_id: entryId,
+      },
+      { studio: studioId },
+    );
+    dismissGameExportUpsell(lifetime);
+  }
 
   return (
     <div
@@ -96,14 +133,29 @@ export function FirstExportUpsellBar({
           type="button"
           size="sm"
           variant="primary"
-          onClick={() => openBalanceGate({
-            reason: 'plan_not_included',
-            requiredPlan: targetTier,
-            hookId: 'export_done_upsell',
-            studioId,
-            entryId,
-            placementId: resolvedPlacementId,
-          })}
+          onClick={() => {
+            const page = getV2ActivePageContext();
+            trackV2ElementClicked(
+              {
+                page: page?.page ?? 'studio',
+                ...(page?.scene ? { scene: page.scene } : {}),
+                area: 'entitlement_gate',
+                element: 'upgrade',
+                nav_target: 'pricing',
+                hook_id: 'artifact_upgrade',
+                entry_id: entryId,
+              },
+              { studio: studioId },
+            );
+            openBalanceGate({
+              reason: 'plan_not_included',
+              requiredPlan: targetTier,
+              hookId: 'export_done_upsell',
+              studioId,
+              entryId,
+              placementId: resolvedPlacementId,
+            });
+          }}
         >
           <RemixIcon name={campaign ? 'flashlight-fill' : 'flashlight-line'} size={13} />
           {t(copy.cta)}
@@ -114,7 +166,7 @@ export function FirstExportUpsellBar({
           variant="plain"
           aria-label={t('Dismiss')}
           icon={<RemixIcon name="close-line" size={14} />}
-          onClick={() => dismissGameExportUpsell(lifetime)}
+          onClick={handleDismiss}
         />
       </div>
     </div>

@@ -37,6 +37,7 @@ import {
   useMonetizationGate,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
+import { adsBalanceDescription, gateYearEndPromoCopy, isMarketingStudioGate } from './monetizationGateCopy';
 import {
   buildGatePerks,
   describeGatePresentation,
@@ -380,7 +381,9 @@ export function MonetizationGateModal() {
   } else if (isMediaTopUp) {
     description = undefined;
   } else if (isUltraTopUpOnly) {
-    description = t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.');
+    description = isMarketingStudioGate(gate.studioId)
+      ? adsBalanceDescription(t, { topUpOnly: true })
+      : t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.');
   }
 
   function handleDismiss(method: 'close_button' | 'backdrop' | 'escape_key' = 'close_button') {
@@ -514,7 +517,7 @@ export function MonetizationGateModal() {
   const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp;
 
   const { perks: gatePerks, perksTitle } = buildGatePerks(
-    { showPerks, isResolution, isBalance, isMax, isPro, isGoOrPlus, campaign },
+    { gate, showPerks, isResolution, isBalance, isMax, isPro, isGoOrPlus, campaign },
     t,
   );
 
@@ -637,11 +640,7 @@ export function MonetizationGateModal() {
               <div className="om-mg-promo" data-testid="monetization-gate-promo">
                 <span className="om-mg-promo-copy">
                   <RemixIcon name="flashlight-fill" size={13} className="om-mg-promo-icon" />
-                  <span>
-                    {isMax
-                      ? t('Year-End 60% off · Ultra from $200/mo')
-                      : t('Year-End 60% off · Unlimited game assets up to 365 days')}
-                  </span>
+                  <span>{gateYearEndPromoCopy(gate, isMax, t)}</span>
                 </span>
                 <span className="om-mg-promo-badge" lang="en">-60%</span>
               </div>

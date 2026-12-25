@@ -4,6 +4,7 @@ import { quotaShare } from '../BalanceEntry';
 import { readAccountPlan } from '../entitlementAttribution';
 import { normalizePlanTier, type NormalizedPlanTier } from '../yearEndFlagships';
 import type { MonetizationGateKind, MonetizationGateRequest } from './monetizationGateBus';
+import { adsBalanceDescription, adsPlanDescription, gateBundlePerk, gateHighResPerk, isMarketingStudioGate } from './monetizationGateCopy';
 import { describePlanGate, type GatePresentation, type PlanGateTier } from './planGatePresentation';
 
 const PLAN_TIER_RANK: Partial<Record<NormalizedPlanTier, number>> = {
@@ -68,8 +69,12 @@ export function describeGatePresentation(
   planTier?: PlanGateTier,
 ): GatePresentation {
   switch (gate.kind) {
-    case 'plan':
-      return describePlanGate(planTier, t);
+    case 'plan': {
+      const base = describePlanGate(planTier, t);
+      return isMarketingStudioGate(gate.studioId) && planTier === 'plus'
+        ? { ...base, description: adsPlanDescription(t) }
+        : base;
+    }
     case 'balance': {
       const isPastDue = gate.reason === 'billing_past_due';
       return {
@@ -77,9 +82,11 @@ export function describeGatePresentation(
         icon: isPastDue ? 'lock-line' : 'flashlight-line',
         badge: creditsBadgeLabel,
         title: isPastDue ? t('Billing needs attention') : t('Credits required to continue'),
-        description: isPastDue
-          ? t('Your OpenDesign billing needs attention before generating new 3D assets, SFX, or game builds.')
-          : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating 3D models, game art, SFX, and builds.'),
+        description: isMarketingStudioGate(gate.studioId)
+          ? adsBalanceDescription(t, { isPastDue })
+          : isPastDue
+            ? t('Your OpenDesign billing needs attention before generating new 3D assets, SFX, or game builds.')
+            : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating 3D models, game art, SFX, and builds.'),
         perksTitle: t('Included with OpenDesign Plus & above'),
         ctaLabel: t('Top up or upgrade'),
       };
@@ -119,6 +126,7 @@ export function describeGatePresentation(
 
 export function buildGatePerks(
   options: {
+    gate: Pick<MonetizationGateRequest, 'studioId'>;
     showPerks: boolean;
     isResolution: boolean;
     isBalance: boolean;
@@ -129,7 +137,7 @@ export function buildGatePerks(
   },
   t: Translate,
 ): { perks: string[]; perksTitle: string } {
-  const { showPerks, isResolution, isBalance, isMax, isPro, isGoOrPlus, campaign } = options;
+  const { gate, showPerks, isResolution, isBalance, isMax, isPro, isGoOrPlus, campaign } = options;
   const perks = !showPerks
     ? []
     : isResolution
@@ -140,7 +148,7 @@ export function buildGatePerks(
             t('Annual Pro, Max & Ultra up to 60% off'),
           ]
         : [
-            t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
+            gateHighResPerk(gate, t),
             t('Higher weekly quota and parallel builds with zero API key setup'),
           ]
       : isMax
@@ -164,7 +172,7 @@ export function buildGatePerks(
                 isBalance
                   ? t('10 flagships 0-credit unlimited up to 365 days')
                   : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
-                t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
+                gateHighResPerk(gate, t),
                 campaign
                   ? t('Annual Pro, Max & Ultra up to 60% off')
                   : t('Higher weekly quota and parallel builds with zero API key setup'),
@@ -173,7 +181,7 @@ export function buildGatePerks(
               ? isBalance
                 ? [
                     t('10 flagships 0-credit unlimited up to 365 days'),
-                    t('3D models, game art, trailers & SFX in one plan'),
+                    gateBundlePerk(gate, true, t),
                     t('Go from $7/mo · Pro, Max & Ultra up to 60% off'),
                   ]
                 : [
@@ -182,7 +190,7 @@ export function buildGatePerks(
                     t('Annual Pro, Max & Ultra up to 60% off'),
                   ]
               : [
-                  t('3D models, game sprites, SFX, and music bundled in one plan'),
+                  gateBundlePerk(gate, false, t),
                   t('Higher weekly quota and parallel builds with zero API key setup'),
                   t('Unlisted game links and faster cloud publishing'),
                 ];
