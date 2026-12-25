@@ -7,6 +7,8 @@ import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { resetAccountSummaryCacheForTest, useAccountSummary } from '../motion/AccountSettings';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { EntitlementModalHost } from '../motion/EntitlementModalHost';
+import { markExternalCheckoutPending } from '../motion/entitlementModalBus';
 import { AgentSettings } from '../motion/AgentSettings';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from '../motion/useAgentRuntimes';
@@ -505,8 +507,8 @@ it('refreshes the open picker after upgrade even inside the focus throttle windo
 it('shares throttled foreground reads across subscribers and ignores hidden tabs', async () => {
   vi.useFakeTimers();
   const mock = installCloudFetchMock();
-  const Subscriber = () => { useAgentRuntimes(); return null; };
-  await act(async () => root.render(<><Subscriber /><Subscriber /></>));
+  await act(async () => renderWorkspace({ active: true, withAgentSettings: true }));
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
   const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
   await foregroundEvent('visibilitychange');
   expect(mock.runtimeCalls()).toBe(1);
@@ -517,4 +519,39 @@ it('shares throttled foreground reads across subscribers and ignores hidden tabs
   vi.advanceTimersByTime(5000);
   await foregroundEvent('focus');
   expect(mock.runtimeCalls()).toBe(3);
+});
+
+it('skips ordinary tab returns but unlocks models after external checkout with the picker closed', async () => {
+  let preview = true;
+  const mock = installCloudFetchMock({ preview: () => preview });
+  const Subscriber = () => {
+    const { data } = useAgentRuntimes();
+    return <span>{data?.runtimes[0].agents[0].models.map(model => model.label).join(',')}</span>;
+  };
+  await act(async () => root.render(<><Subscriber /><EntitlementModalHost /></>));
+  await foregroundEvent('visibilitychange');
+  await foregroundEvent('focus');
+  expect(mock.runtimeCalls()).toBe(1);
+  expect(container.textContent).not.toContain('Model B');
+  markExternalCheckoutPending('header_pricing', '11111111-1111-4111-8111-111111111111');
+  preview = false;
+  await foregroundEvent('focus');
+  expect(mock.runtimeCalls()).toBe(2);
+  expect(container.textContent).toContain('Model B');
+});
+
+it('keeps loaded models visible without a loading state during background refresh', async () => {
+  installCloudFetchMock();
+  let latest!: ReturnType<typeof useAgentRuntimes>;
+  const Subscriber = () => { latest = useAgentRuntimes(); return null; };
+  await act(async () => root.render(<Subscriber />));
+  const previous = latest.data;
+  expect(previous).toBeTruthy();
+  const request = Promise.withResolvers<Response>();
+  globalThis.fetch = () => request.promise;
+  await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+  expect(latest.data).toBe(previous);
+  expect(latest.loading).toBe(false);
+  await act(async () => request.resolve(Response.json(makeRuntimesPayload(true))));
+  expect(latest.data).not.toBe(previous);
 });

@@ -96,7 +96,7 @@ function refreshOnCloudReturn() {
   notifyRuntimesChanged();
 }
 
-function observeCloudReturns() {
+export function observeCloudPickerReturns() {
   if (++cloudSubscribers === 1) {
     window.addEventListener('focus', refreshOnCloudReturn);
     document.addEventListener('visibilitychange', refreshOnCloudReturn);
@@ -168,7 +168,7 @@ export function useAgentRuntimes() {
     let active = true;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     setError(false);
-    setLoading(true);
+    setLoading(!hasDataRef.current);
 
     const runFetch = (allowRetry: boolean) => {
       const request = loadAgentRuntimes(cloudGuest);
@@ -208,10 +208,6 @@ export function useAgentRuntimes() {
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
   }, [cloudGuest, revision]);
-
-  useEffect(() => {
-    if (data?.deploymentMode === 'cloud') return observeCloudReturns();
-  }, [data?.deploymentMode]);
 
   useEffect(() => {
     ensureModuleRuntimesInvalidation();
