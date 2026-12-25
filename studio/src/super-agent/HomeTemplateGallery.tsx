@@ -55,6 +55,18 @@ type Filter = 'recommended' | Category;
 const extra = new Set<Category>(['document', 'webgl']);
 const batch = 24;
 
+// Fast-start 4:3 preview clips retained for cinema templates in the Video tab.
+// Use literal keys so Rollup folds __STUDIO_PREVIEW_URLS__ down to these 6 URLs instead of inlining all 256.
+declare const __STUDIO_PREVIEW_URLS__: Record<string, string>;
+const compactCinemaPreviews = new Map<string, string>([
+  ['sd-lilac-ethereal-fantasy-couture-portrait', import.meta.env.DEV ? '/preview-media/home-sd-lilac-ethereal-fantasy-couture-portrait.mp4' : __STUDIO_PREVIEW_URLS__['home-sd-lilac-ethereal-fantasy-couture-portrait.mp4']],
+  ['hf-alien-ice-moon-astronaut-giant-eye-below', import.meta.env.DEV ? '/preview-media/home-hf-alien-ice-moon-astronaut-giant-eye-below.mp4' : __STUDIO_PREVIEW_URLS__['home-hf-alien-ice-moon-astronaut-giant-eye-below.mp4']],
+  ['sd-crimson-shades-editorial-fashion-film', import.meta.env.DEV ? '/preview-media/home-sd-crimson-shades-editorial-fashion-film.mp4' : __STUDIO_PREVIEW_URLS__['home-sd-crimson-shades-editorial-fashion-film.mp4']],
+  ['hf-night-market-courier-animal-mask-thieves', import.meta.env.DEV ? '/preview-media/home-hf-night-market-courier-animal-mask-thieves.mp4' : __STUDIO_PREVIEW_URLS__['home-hf-night-market-courier-animal-mask-thieves.mp4']],
+  ['cc-waves-crashing-freezing-into-snow', import.meta.env.DEV ? '/preview-media/home-cc-waves-crashing-freezing-into-snow.mp4' : __STUDIO_PREVIEW_URLS__['home-cc-waves-crashing-freezing-into-snow.mp4']],
+  ['sd-4k-pixar-grade-fuzzy-monster-adventure', import.meta.env.DEV ? '/preview-media/home-sd-4k-pixar-grade-fuzzy-monster-adventure.mp4' : __STUDIO_PREVIEW_URLS__['home-sd-4k-pixar-grade-fuzzy-monster-adventure.mp4']],
+]);
+
 type MediaTemplate = HomeCommunityMediaTemplate;
 type HomeCommunityMediaModule = typeof import('./homeCommunityMedia');
 
@@ -177,7 +189,9 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
   const cinema = item.cinemaTemplate;
   const community = item.community;
   const clip = cinema?.video ?? community?.video;
-  const hoverVideo = item.previewVideo ?? cinema?.video;
+  const compactCinemaPreview = cinema?.id ? compactCinemaPreviews.get(cinema.id) : undefined;
+  const hoverVideo = item.previewVideo ?? compactCinemaPreview ?? cinema?.video;
+  const hoverFallback = compactCinemaPreview && cinema?.video ? cinema.video : undefined;
   const poster = item.poster;
   const near = useNearViewport(card, active && Boolean(hoverVideo) && playing, {
     rootSelector: '.om-sa-messages',
@@ -267,6 +281,7 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
           <AssetHoverVideo
             className="om-hub-showcase-video"
             src={hoverVideo!}
+            fallback={hoverFallback ? <AssetHoverVideo className="om-hub-showcase-video" src={hoverFallback} /> : undefined}
           />
         )}
         {badge && <span className="om-hub-showcase-model-tag">{t(badge)}</span>}
@@ -408,7 +423,7 @@ function useTemplateGroups({ active, rotationSlot, onOpenGame, onOpenProject, on
     }
     if (id === 'image' || id === 'video') {
       const needsCommunity = filter === 'recommended' && !needle;
-      const communityPending = needsCommunity && !communitySpotlights && !communityError;
+      const communityPending = (needsCommunity || Boolean(needle)) && !communitySpotlights && !communityError;
       const source = needle
         ? (id === 'video' ? media.searchableVideo : media.image)
         : needsCommunity

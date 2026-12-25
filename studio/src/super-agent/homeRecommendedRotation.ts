@@ -109,7 +109,7 @@ export function selectHomeSpotlightGames(
     count = DEFAULT_HOME_SPOTLIGHT_COUNT,
     rotationSlot = getHomeRotationSlot(),
     maxPoolSize = 16,
-    stride = 4,
+    stride = 3,
   } = options;
 
   const landscapeOfficial = bundledGames
