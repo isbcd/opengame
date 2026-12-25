@@ -121,7 +121,7 @@
 
 /* Extend the tab surface around the inline input, leaving starters outside the frame. */
 .om-sa-mode-composer-group:has(> :is(.om-sa-motion-tabs, .om-sa-design-deck)) {
-  --sa-frame-surface: light-dark(var(--motion-inset), color-mix(in srgb, white 7%, transparent));
+  --sa-frame-surface: light-dark(var(--motion-inset), color-mix(in srgb, white 5.5%, transparent));
   --sa-frame-edge: var(--motion-space-4);
 }
 
@@ -148,13 +148,14 @@
   isolation: isolate;
   padding: var(--motion-space-16);
   border-radius: var(--r6);
-  border: 1px solid var(--od-outline-border);
+  border: 1px solid transparent;
   background: var(--od-bg);
   box-shadow: none;
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .om-sa-design-deck + .om-sa-dock-slot[data-position='inline'] .om-sa-composer[data-design-integrated]:focus-within {
-  border-color: light-dark(color-mix(in srgb, black 22%, transparent), color-mix(in srgb, white 22%, transparent));
+  border-color: light-dark(color-mix(in srgb, black 14%, transparent), color-mix(in srgb, white 14%, transparent));
   box-shadow: none;
 }
 
@@ -168,6 +169,18 @@
   border: var(--sa-frame-edge) solid var(--sa-frame-surface);
   border-top: 0;
   border-radius: 0 0 var(--motion-radius-step-28) var(--motion-radius-step-28);
+}
+
+.om-sa-motion-tabs + .om-sa-dock-slot[data-position='inline'] .om-sa-motion-prompt {
+  --tw-ring-color: transparent;
+  border-color: transparent;
+  background: var(--od-bg);
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-sa-motion-tabs + .om-sa-dock-slot[data-position='inline'] .om-sa-motion-prompt:focus-within {
+  --tw-ring-color: transparent;
+  border-color: light-dark(color-mix(in srgb, black 14%, transparent), color-mix(in srgb, white 14%, transparent));
 }
 
 .om-sa-motion-tabs + .om-sa-dock-slot[data-position='inline'] .om-sa-motion-prompt::before {
@@ -352,8 +365,8 @@
   }
 }
 
-/* Align Design Studio's send button proportions and arrow glide with Marketing Studio. */
-:root[data-motion-ui][data-motion-studio] .om-sa-stream[data-mode='design'] .om-sa-dock-slot .om-sa-send-btn.hf-od-primary {
+/* Align Design Studio and Motion Studio send button proportions and arrow glide with Marketing Studio. */
+:root[data-motion-ui][data-motion-studio] .om-sa-stream:is([data-mode='design'], [data-mode='motion']) .om-sa-dock-slot .om-sa-send-btn.hf-od-primary {
   width: 34px;
   min-width: 34px;
   height: 34px;
