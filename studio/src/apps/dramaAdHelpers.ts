@@ -13,6 +13,7 @@ import {
   type WorkflowAppRunRecord,
   type WorkflowAppRunMode,
 } from '../../../shared/workflow-apps';
+import { formatGenerationJobError } from '../motion/jobErrors';
 import type { Translate } from '../i18n/manifest';
 
 export interface DraftScriptItem {
@@ -90,6 +91,13 @@ export function dramaVideoWarning(model: Model | undefined, clips: readonly Time
   return sec === 0
     ? t('{model} cannot use a turnaround for portrait video. Choose a different video model.', { model: model.label })
     : t('{model} cannot render {sec}s clips. Choose a different video model.', { model: model.label, sec });
+}
+
+export function dramaJobError(error: string | null | undefined, t: Translate): string | undefined {
+  if (!error) return undefined;
+  const prefix = error.match(/^Clip \d+:\s*/u)?.[0] ?? '';
+  const details = formatGenerationJobError(error.slice(prefix.length), t);
+  return details ? prefix + details : error;
 }
 
 export function totalSeconds(clips: readonly TimedClip[]): number {

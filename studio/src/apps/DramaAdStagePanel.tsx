@@ -16,6 +16,7 @@ import {
   CAST_QUICK_CHIPS,
   clampPercent,
   clipSummary,
+  dramaJobError,
   dramaVideoWarning,
   fmtUsd,
   getRunStatusLabel,
@@ -141,6 +142,7 @@ export function DramaAdStagePanel({
   const awaitingReview = selectedRun?.status === 'awaiting_confirmation';
   const processingShots = selectedRun?.currentStep === 'shots' &&
     (selectedRun.status === 'running' || selectedRun.status === 'queued');
+  const runError = dramaJobError(selectedRun?.errorMessage, t);
   const errCount = allShots.filter((s) => s.status === 'failed').length;
   const shotsPct = shotsAggregatePercent(allShots);
   const showShotsBanner = allShots.length > 0 && !awaitingReview &&
@@ -336,7 +338,7 @@ export function DramaAdStagePanel({
                       {getRunStatusLabel(selectedRun.status, t)}
                     </span>
                     <div className="od-wa-stage-empty-desc">
-                      {(!canRecover && retryWarning) || selectedRun.errorMessage ||
+                      {(!canRecover && retryWarning) || runError ||
                           t('Current step: {step}. Persisted on server; closing this page will not interrupt the run.', {
                             step: getRunStepLabel(selectedRun.currentStep, t),
                           })}
@@ -498,7 +500,7 @@ export function DramaAdStagePanel({
                       {getRunStatusLabel(selectedRun.status, t)}
                     </span>
                     <div className="od-wa-stage-empty-desc">
-                      {selectedRun.errorMessage ||
+                      {runError ||
                         selectedRun.state.turnaround?.error ||
                         t('Current step: {step}. Persisted on server; closing this page will not interrupt the run.', {
                           step: getRunStepLabel(selectedRun.currentStep, t),
@@ -708,10 +710,10 @@ export function DramaAdStagePanel({
                     style={{ width: `${Math.max(shotsPct, busyCount > 0 ? 12 : errCount > 0 ? 100 : 0)}%` }}
                   />
                 </div>
-                {(retryWarning || selectedRun.errorMessage) && (selectedRun.status === 'failed' || errCount > 0) && (
+                {(retryWarning || runError) && (selectedRun.status === 'failed' || errCount > 0) && (
                   <div className="od-wa-shot-banner-err">
                     <RemixIcon name="error-warning-line" size={14} />
-                    <span>{retryWarning || selectedRun.errorMessage}</span>
+                    <span>{retryWarning || runError}</span>
                   </div>
                 )}
               </div>
@@ -724,7 +726,7 @@ export function DramaAdStagePanel({
                 const isPendingActive = shot.status === 'pending' && processingShots;
                 const shotPct = clampPercent(shot.progress);
                 const hasRealShotPct = isBusy && shotPct !== null && shotPct > 0;
-                const shotError = shot.error || (isErr ? selectedRun.errorMessage : null);
+                const shotError = dramaJobError(shot.error, t) || (isErr ? runError : null);
                 const shotStatusText = shot.status === 'pending'
                   ? awaitingReview ? t('Review cast') : isPendingActive ? t('Queued') : t('Not started')
                   : shot.status === 'skipped' ? t('Not started') : getRunStatusLabel(shot.status, t);
